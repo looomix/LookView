@@ -10,6 +10,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using LookView.App.Services;
 using LookView.Core;
 using LookView.Imaging;
 using Microsoft.VisualBasic.FileIO;
@@ -1656,6 +1657,12 @@ public partial class MainWindow : Window
             Header = $"CAD 图纸（DWG / DXF）：{(_paths.IsPackInstalled(Packs.Cad) ? "已安装" : "未安装")}",
             IsEnabled = false,
         });
+        if (ShellIntegration.IsSupported)
+        {
+            var integ = new MenuItem { Header = "文件关联与右键菜单…" };
+            integ.Click += async (_, _) => await IntegrationDialog.ShowAsync(this, _paths);
+            menu.Items.Add(integ);
+        }
         var openExt = new MenuItem { Header = "打开扩展包目录…" };
         openExt.Click += (_, _) => OpenFolder(_paths.ExtensionsDir, create: true);
         menu.Items.Add(openExt);
@@ -1689,6 +1696,7 @@ public partial class MainWindow : Window
             "0            适应窗口\n" +
             "1            原始大小 100%\n" +
             "R            顺时针旋转 90°\n" +
+            "L            CAD 图纸：切换 模型空间 / 图纸布局\n" +
             "I            显示 / 隐藏信息面板\n" +
             "P            窗口置顶\n" +
             "F11          全屏（Esc 退出）\n" +

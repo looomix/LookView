@@ -3,7 +3,7 @@
 **一款干净、轻快、免费开源的 Windows 看图软件（中文名：专业看图）**：无广告、无会员、无登录、不联网上传。
 基于 C# / .NET 10 + Avalonia + SkiaSharp 构建，内核精简、启动快；专业格式（RAW / PSD / JXL / EXR…）以**可选离线扩展包**的形式提供，并**原生支持直接查看 CAD 图纸（DWG / DXF）**，不需要安装 AutoCAD。
 
-> 当前版本：**v0.2.0**（动图播放 · 大图分块 · CAD 布局与线型）
+> 当前版本：**v0.2.1**（动图播放 · 大图分块 · CAD 布局与线型 · 文件关联与右键菜单）
 
 ---
 
@@ -15,6 +15,7 @@
 - **动图播放**：GIF / WebP 多帧动画自动播放，保留原图循环次数与帧延迟。
 - **大图顺滑**：长边超过 4096px 的大图自动切换为分块（瓦片）加载，先出整图预览再按缩放级别补细节，100% 浏览不卡顿。
 - **直接看 CAD 图纸**：`DWG` / `DXF` 打开即渲染，无需转图、无需 CAD 软件，深/浅底色自动适配；支持**模型空间 + 图纸布局**切换（`L` 键或工具栏「布局」），支持虚线 / 点划线等**线型图案**。
+- **文件关联与右键菜单（可选）**：设置菜单 →「文件关联与右键菜单…」，一键把 LookView 登记为「打开方式」候选（图片 / 专业格式 / CAD 分组可选），并添加资源管理器右键「用 LookView 打开」；只写当前用户注册表（HKCU，无需管理员权限），可随时「全部移除」并恢复原有默认值。
 - **命令行渲染**：`LookView.exe --render <输入> <输出.bmp> [maxDim] [--bg #RRGGBB] [--layout <布局名>]`，可用于批处理、测试与扩展包验证。
 
 ## 支持的格式
@@ -34,7 +35,7 @@
 | 压缩包 | 说明 |
 | --- | --- |
 | `LookView-<版本>-win-x64.zip` | 完整包：主程序 + `extensions\Raster` + `extensions\Cad` + 示例图纸 |
-| `LookView-<版本>-win-x64-core.zip` | 仅核心（约 40 MB 压缩包）：只含日常格式，最轻量 |
+| `LookView-<版本>-win-x64-core.zip` | 仅核心（约 17 MB 压缩包）：只含日常格式，最轻量 |
 | `LookView-extensions-<版本>-win-x64.zip` | 仅扩展包：已有核心包时，解压覆盖到程序目录即可补齐专业格式与 CAD 支持 |
 
 - **目录结构**：`LookView.exe`（单文件）、`extensions\Raster\LookView.Ext.Raster.exe`、`extensions\Cad\LookView.Ext.Cad.exe`。
@@ -121,7 +122,7 @@ LookView/
 │  ├─ LookView.Extensions.Raster/ 扩展宿主：Magick.NET → PNG
 │  ├─ LookView.Extensions.Cad/    扩展宿主：ACadSharp 读 DWG/DXF → 实体 → SkiaSharp 渲染 PNG（CadRenderer）
 │  └─ LookView.App/               Avalonia 应用（无边框窗口、视口缩放/平移/旋转、目录导航、信息面板、设置、对话框）+ CLI
-├─ tests/LookView.Tests/          xUnit 测试（导航、设置、格式路由、解码、EXIF、CAD 渲染、分块加载、动图、CAD 布局与线型等 27 项）
+├─ tests/LookView.Tests/          xUnit 测试（导航、设置、格式路由、解码、EXIF、CAD 渲染、分块加载、动图、CAD 布局与线型、文件关联键位规范等 35 项）
 ├─ tools/CadDemoGen/               生成示例平面图 DWG/DXF
 ├─ tools/IconGen/                  由矢量源图生成多尺寸 app.ico / app.png
 ├─ assets/app-icon.svg             应用图标矢量源
@@ -146,6 +147,11 @@ LookView/
 
 ## 更新记录
 
+### v0.2.1
+
+- **文件关联与右键菜单**：设置菜单新增「文件关联与右键菜单…」对话框——按「内置图片 / 专业格式扩展包 / CAD 图纸」三组登记为 Windows「打开方式」候选（`HKCU\Software\Classes\LookView.*` + `OpenWithProgids` + `Applications\LookView.exe`），并按组备份 / 恢复原有的每用户默认值；另加资源管理器右键菜单「用 LookView 打开」。只写 HKCU、不需要管理员权限，支持一键「全部移除」。Windows 10/11 的默认程序由系统 UserChoice 决定，登记后如需设为默认请在「打开方式」里选择一次「始终使用」。
+- 设置菜单在 Windows 上显示该入口；非 Windows 平台不显示。
+
 ### v0.2.0
 
 - **GIF / WebP 动图播放**：逐帧解码、按原延迟与循环次数在画布内原地刷帧（不改窗口布局），超大动图限制 400 帧 / 160 MB 内存上限。
@@ -156,7 +162,6 @@ LookView/
 
 ## 路线图（后续方向）
 
-- **文件关联与右键菜单**：注册图片/图纸文件关联与「用 LookView 打开」右键菜单（可选、可卸载，写入当前用户注册表，无需管理员权限）。
 - 图片能力：复制到剪贴板、拖出另存、格式转换（另存为）、幻灯片播放。
 - CAD：HATCH 图案填充、更多实体、布局视口裁剪、按视口增量重绘、超大图纸优化。
 - 分发：MSIX 安装包（暂不做商业签名）、多语言界面。

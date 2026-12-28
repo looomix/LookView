@@ -7,7 +7,7 @@
     pwsh ./build.ps1 -SkipTests          # 跳过测试
     pwsh ./build.ps1 -NoExtensions       # 仅发布轻量核心（不含扩展包）
     pwsh ./build.ps1 -Aot                # NativeAOT 精简版（需要安装 MSVC C++ 生成工具）
-    pwsh ./build.ps1 -Version 0.2.0      # 覆盖版本号（默认取 Directory.Build.props）
+    pwsh ./build.ps1 -Version 0.2.1      # 覆盖版本号（默认取 Directory.Build.props）
 
   产物（dist\）：
     LookView-<ver>-win-x64\                    发布目录（可直接运行 LookView.exe）
@@ -50,7 +50,7 @@ if (-not $Version) {
     [xml]$props = Get-Content -LiteralPath (Join-Path $root "Directory.Build.props") -Raw
     $Version = $props.Project.PropertyGroup.Version | Select-Object -First 1
 }
-if (-not $Version) { $Version = "0.2.0" }
+if (-not $Version) { $Version = "0.2.1" }
 Write-Host "== LookView $Version ($Configuration / $Runtime) ==" -ForegroundColor Cyan
 
 function Invoke-Publish([string]$Project, [string]$OutDir, [switch]$AotApp) {
