@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: write
-  workflows: write
 
 jobs:
   mirror:
@@ -22,7 +21,7 @@ jobs:
           set -euo pipefail
           git clone --depth 1 https://github.com/looomix/CleanView.git /tmp/cv
           rm -f /tmp/cv/ci-failure.log
-          rsync -a --exclude '.git' --exclude 'ci-failure.log' /tmp/cv/ ./
+          rsync -a --exclude '.git' --exclude 'ci-failure.log' --exclude '.github/workflows' /tmp/cv/ ./
           rm -f ci-failure.log
           python3 - <<'PY'
           import os
@@ -55,7 +54,6 @@ jobs:
           PY
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git rm -q .github/workflows/bootstrap.yml
           git add -A
           git commit -m "bootstrap: done — LookView (专业看图) v0.1.0 mirrored from CleanView with rebrand"
           git push origin HEAD:main
