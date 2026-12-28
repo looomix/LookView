@@ -44,6 +44,8 @@ internal sealed class PathPrimitive
     public bool Fill { get; set; }
     public SKColor Color { get; set; }
     public float Width { get; set; } = 1f;
+    /// <summary>Dash pattern in world units (after entity/block scale): positive = dash, near-zero = dot, negative = gap. Null = solid.</summary>
+    public double[]? DashWorld { get; set; }
 }
 
 internal sealed class TextPrimitive

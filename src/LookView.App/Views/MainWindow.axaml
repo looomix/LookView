@@ -52,6 +52,7 @@
             <Button x:Name="FitButton" Classes="tool" Content="适应窗口" Click="Fit_Click" ToolTip.Tip="适应窗口 (0 / 空格)"/>
             <Button x:Name="ActualButton" Classes="tool" Content="100%" Click="Actual_Click" ToolTip.Tip="原始大小 (1)"/>
             <Button x:Name="RotateButton" Classes="tool" Content="旋转" Click="Rotate_Click" ToolTip.Tip="顺时针旋转 90° (R)"/>
+            <Button x:Name="LayoutButton" Classes="tool" Content="布局" Click="Layout_Click" ToolTip.Tip="CAD 图纸：切换 模型空间 / 图纸布局 (L)"/>
             <Border Width="1" Height="18" Background="#262B34" Margin="6,0"/>
 
             <Button x:Name="DeleteButton" Classes="tool" Content="删除" Click="Delete_Click" ToolTip.Tip="移到回收站 (Delete)"/>

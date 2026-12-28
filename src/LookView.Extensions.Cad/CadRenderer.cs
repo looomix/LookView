@@ -29,7 +29,7 @@ public sealed class CadRenderStats
 public static class CadRenderer
 {
     public static bool TryRender(string inputPath, string outputPath, int maxDim, bool darkTheme,
-        out CadRenderStats? stats, out string? error)
+        out CadRenderStats? stats, out string? error, string? layoutName = null)
     {
         stats = null;
         error = null;
@@ -47,9 +47,42 @@ public static class CadRenderer
                 return false;
             }
 
-            var builder = new Builder(doc, darkTheme, maxDim);
+            var builder = new Builder(doc, darkTheme, maxDim, layoutName);
             builder.Collect();
             return builder.Rasterize(outputPath, maxDim, darkTheme, out stats, out error);
+        }
+        catch (Exception ex)
+        {
+            error = $"{ex.GetType().Name}: {ex.Message}";
+            return false;
+        }
+    }
+
+    /// <summary>Lists the named paper-space layouts of a drawing (model space is always available and not listed).</summary>
+    public static bool ListLayouts(string inputPath, out List<string> layouts, out string? error)
+    {
+        layouts = new List<string>();
+        error = null;
+        try
+        {
+            var ext = Path.GetExtension(inputPath).ToLowerInvariant();
+            CadDocument doc;
+            if (ext == ".dwg") doc = DwgReader.Read(inputPath, (_, _) => { });
+            else if (ext == ".dxf") doc = DxfReader.Read(inputPath, (_, _) => { });
+            else { error = "不支持的 CAD 文件类型（仅支持 DWG / DXF）"; return false; }
+
+            try
+            {
+                foreach (var layout in doc.Layouts)
+                {
+                    if (layout is null || string.IsNullOrWhiteSpace(layout.Name)) continue;
+                    bool isModel = !layout.IsPaperSpace;
+                    if (isModel) continue;
+                    if (!layouts.Contains(layout.Name, StringComparer.OrdinalIgnoreCase)) layouts.Add(layout.Name);
+                }
+            }
+            catch { /* drawings without a layout dictionary */ }
+            return true;
         }
         catch (Exception ex)
         {
@@ -66,7 +99,10 @@ public static class CadRenderer
         private readonly CadDocument _doc;
         private readonly bool _dark;
         private readonly int _maxDim;
+        private readonly string? _layoutName;
         private readonly PrimitiveBucket _bucket = new();
+        private double[]? _currentDash;
+        private bool _layoutMissing;
         private readonly HashSet<string> _layerNames = new(StringComparer.OrdinalIgnoreCase);
         private readonly SKTypeface _typeface;
         private readonly float _widthScale;
@@ -76,22 +112,60 @@ public static class CadRenderer
         private double _minX = double.MaxValue, _minY = double.MaxValue;
         private double _maxX = double.MinValue, _maxY = double.MinValue;
 
-        public Builder(CadDocument doc, bool dark, int maxDim)
+        public Builder(CadDocument doc, bool dark, int maxDim, string? layoutName = null)
         {
             _doc = doc;
             _dark = dark;
             _maxDim = maxDim;
+            _layoutName = layoutName;
             _widthScale = Math.Max(1f, maxDim / 2400f);
             _typeface = SKTypeface.FromFamilyName("Microsoft YaHei UI")
                          ?? SKTypeface.FromFamilyName("Arial")
                          ?? SKTypeface.Default;
         }
 
+        private static bool IsModelSpaceName(string? name) =>
+            string.IsNullOrWhiteSpace(name)
+            || string.Equals(name, "Model", StringComparison.OrdinalIgnoreCase)
+            || name == "模型" || name == "模型空间";
+
         public void Collect()
         {
-            var space = _doc.ModelSpace;
-            if (space?.Entities is null) return;
-            foreach (var entity in space.Entities)
+            IEnumerable<Entity>? entities = null;
+            if (IsModelSpaceName(_layoutName))
+            {
+                entities = _doc.ModelSpace?.Entities;
+            }
+            else
+            {
+                // Paper-space layout: entities live in the layout's associated block record.
+                bool found = false;
+                try
+                {
+                    foreach (var layout in _doc.Layouts)
+                    {
+                        if (layout is null || !string.Equals(layout.Name, _layoutName, StringComparison.OrdinalIgnoreCase)) continue;
+                        found = true;
+                        var block = layout.AssociatedBlock;
+                        if (block?.Entities is not null) entities = block.Entities;
+                        break;
+                    }
+                }
+                catch { /* ignore malformed layout dictionaries */ }
+
+                if (!found)
+                {
+                    _layoutMissing = true;
+                    return;
+                }
+                if (entities is null)
+                {
+                    // Layout exists but has no dedicated block: fall back to the active paper space.
+                    try { entities = _doc.PaperSpace?.Entities; } catch { entities = null; }
+                }
+            }
+            if (entities is null) return;
+            foreach (var entity in entities)
             {
                 VisitEntity(entity, Affine.Identity, null, 0, null);
                 if (_bucket.Count >= MaxPrimitives) break;
@@ -220,6 +294,7 @@ public static class CadRenderer
                 if (!IsVisible(e, layer)) return;
                 _entityCount++;
                 if (layer is not null) _layerNames.Add(layer.Name);
+                _currentDash = ResolveDashPattern(e, layer, transform);
 
                 switch (e)
                 {
@@ -273,6 +348,9 @@ public static class CadRenderer
                         break;
                     case Hatch hatch:
                         AddHatch(hatch, transform, layer, blockColor);
+                        break;
+                    case Viewport viewport:
+                        AddViewportBorder(viewport, transform, layer);
                         break;
                     default:
                         // Unsupported entity types are intentionally ignored for now (ray/xline/mline/table/wipeout...).
@@ -391,11 +469,108 @@ public static class CadRenderer
 
         private PathPrimitive AddPathPrimitive(List<(double X, double Y)> pts, bool closed, bool fill, SKColor color, float width)
         {
-            var prim = new PathPrimitive { Closed = closed, Fill = fill, Color = color, Width = width };
+            var prim = new PathPrimitive { Closed = closed, Fill = fill, Color = color, Width = width, DashWorld = fill ? null : _currentDash };
             prim.Points.AddRange(pts);
             _bucket.Paths.Add(prim);
             TrackPath(pts);
             return prim;
+        }
+
+        /// <summary>
+        /// Resolves the entity's effective linetype (entity -> layer) and converts its dash pattern into world units.
+        /// The returned array alternates dash / gap lengths; zero entries are dots. Returns null for solid lines.
+        /// </summary>
+        private double[]? ResolveDashPattern(Entity e, Layer? layer, Affine transform)
+        {
+            try
+            {
+                LineType? lt = null;
+                try { lt = e.LineType; } catch { /* ignore */ }
+                if (lt is null || IsFallbackLineType(lt))
+                {
+                    try { lt = layer?.LineType; } catch { lt = null; }
+                }
+                if (lt is null || IsFallbackLineType(lt)) return null;
+                string name = lt.Name ?? "";
+                if (name.Equals("ByLayer", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("ByBlock", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Continuous", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Solid line", StringComparison.OrdinalIgnoreCase))
+                    return null;
+
+                var segs = lt.Segments;
+                if (segs is null || !segs.Any()) return null;
+
+                double lts = 1.0;
+                try { double s = e.LineTypeScale; if (s > 0 && s < 1000) lts = s; } catch { /* default 1 */ }
+                double unit = transform.LinearScale * lts;
+                if (!(unit > 0) || double.IsInfinity(unit) || double.IsNaN(unit)) return null;
+
+                var raw = new List<double>();
+                foreach (var seg in segs)
+                {
+                    double len = seg.Length;
+                    if (double.IsNaN(len) || double.IsInfinity(len)) continue;
+                    raw.Add(len);
+                }
+                if (raw.Count == 0) return null;
+
+                // CAD patterns alternate dash/gap. A leading gap is rotated to the end so the array starts "on".
+                if (raw.Count >= 2 && raw[0] < 0 && raw[1] > 0)
+                {
+                    double first = raw[0];
+                    raw.RemoveAt(0);
+                    raw.Add(first);
+                }
+
+                bool anyDash = raw.Any(v => v > 0);
+                if (!anyDash) return null;
+
+                if (raw.Count % 2 != 0) raw.Add(raw[^1]); // Skia needs pairs
+
+                var result = new double[raw.Count];
+                double total = 0;
+                for (int i = 0; i < raw.Count; i++)
+                {
+                    double v = Math.Abs(raw[i]) * unit;
+                    result[i] = v; // 0 == dot (clamped to ~1px when rasterised)
+                    if (i % 2 == 0) total += v;
+                }
+                // Absurdly long or degenerate patterns are treated as solid.
+                if (total <= 0 && result.All(v => v <= 0)) return null;
+                return result;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static bool IsFallbackLineType(LineType lt) =>
+            ReferenceEquals(lt, LineType.ByLayer) || ReferenceEquals(lt, LineType.ByBlock) || ReferenceEquals(lt, LineType.Continuous);
+
+        private void AddViewportBorder(Viewport vp, Affine t, Layer? layer)
+        {
+            try
+            {
+                double w = vp.Width, h = vp.Height;
+                if (!(w > 0) || !(h > 0)) return;
+                double cx = vp.Center.X, cy = vp.Center.Y;
+                var pts = new List<(double X, double Y)>
+                {
+                    t.Apply(cx - w / 2, cy - h / 2),
+                    t.Apply(cx + w / 2, cy - h / 2),
+                    t.Apply(cx + w / 2, cy + h / 2),
+                    t.Apply(cx - w / 2, cy + h / 2),
+                };
+                var color = ResolveColor(vp, layer, null);
+                var width = ResolveWidth(vp, layer);
+                var saved = _currentDash;
+                _currentDash = null; // viewport frames are always solid
+                AddPathPrimitive(pts, closed: true, fill: false, color, width);
+                _currentDash = saved;
+            }
+            catch { /* ignore broken viewport */ }
         }
 
         private void AddLine(Affine t, XYZ a, XYZ b, SKColor color, float width)
@@ -740,9 +915,16 @@ public static class CadRenderer
         {
             error = null;
             stats = null;
+            if (_layoutMissing)
+            {
+                error = $"找不到布局：{_layoutName}（可先查看模型空间，或核对布局名称）";
+                return false;
+            }
             if (_bucket.Count == 0)
             {
-                error = "图纸的模型空间中没有可显示的实体（或仅包含暂不支持的实体类型）";
+                error = IsModelSpaceName(_layoutName)
+                    ? "图纸的模型空间中没有可显示的实体（或仅包含暂不支持的实体类型）"
+                    : $"布局「{_layoutName}」中没有可显示的实体（可能只包含视口或暂不支持的实体类型）";
                 return false;
             }
 
@@ -804,7 +986,29 @@ public static class CadRenderer
                     {
                         strokePaint.Color = prim.Color;
                         strokePaint.StrokeWidth = prim.Width;
+                        SKPathEffect? dashFx = null;
+                        if (prim.DashWorld is { Length: >= 2 } dw)
+                        {
+                            var iv = new float[dw.Length];
+                            double pxTotal = 0;
+                            bool ok = true;
+                            for (int k = 0; k < dw.Length; k++)
+                            {
+                                double px = dw[k] * scale;
+                                if (double.IsNaN(px) || px > 200000) { ok = false; break; }
+                                if (k % 2 == 0) pxTotal += px;
+                                iv[k] = (float)Math.Max(1.0, px); // dots (0 length) render as ~1px dashes
+                            }
+                            // Only show dashes when at least one dash is visible at the output resolution.
+                            if (ok && pxTotal >= 3.0)
+                            {
+                                try { dashFx = SKPathEffect.CreateDash(iv, 0f); } catch { dashFx = null; }
+                            }
+                        }
+                        strokePaint.PathEffect = dashFx;
                         canvas.DrawPath(path, strokePaint);
+                        strokePaint.PathEffect = null;
+                        dashFx?.Dispose();
                     }
                 }
 

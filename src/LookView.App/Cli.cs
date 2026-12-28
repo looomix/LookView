@@ -11,7 +11,7 @@ internal static class Cli
         Console.WriteLine("LookView " + AppInfo.Version);
         Console.WriteLine("用法：");
         Console.WriteLine("  LookView.exe [图片或图纸路径]        启动图形界面并打开文件");
-        Console.WriteLine("  LookView.exe --render <input> <output.bmp> [maxDim] [--bg #RRGGBB]");
+        Console.WriteLine("  LookView.exe --render <input> <output.bmp> [maxDim] [--bg #RRGGBB] [--layout <CAD 布局名>]");
         Console.WriteLine("                                        无界面渲染为 32 位 BMP（用于测试/批处理/扩展包验证）");
         Console.WriteLine("  LookView.exe --help                 显示此帮助");
     }
@@ -29,11 +29,16 @@ internal static class Cli
         var output = Path.GetFullPath(args[2]);
         int maxDim = ImageLoader.DefaultMaxDimension;
         string? bgHex = null;
+        string? cadLayout = null;
         for (int i = 3; i < args.Length; i++)
         {
             if (args[i] == "--bg" && i + 1 < args.Length)
             {
                 bgHex = args[++i];
+            }
+            else if (args[i] == "--layout" && i + 1 < args.Length)
+            {
+                cadLayout = args[++i];
             }
             else if (int.TryParse(args[i], out var v) && v >= 64)
             {
@@ -53,7 +58,7 @@ internal static class Cli
             paths.EnsureDataDirectories();
             Log.Attach(paths);
             var loader = new ImageLoader(paths);
-            var result = loader.Load(input, maxDim);
+            var result = loader.Load(input, maxDim, cadLayout);
             if (result.Status != LoadStatus.Ok || result.Pixels is null)
             {
                 Console.Error.WriteLine($"渲染失败 [{result.Status}]: {result.Error ?? "未知错误"}" +

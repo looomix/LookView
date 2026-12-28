@@ -11,7 +11,17 @@ public sealed class ImageLoader
 
     public ImageLoader(AppPaths paths) => _paths = paths;
 
-    public ImageLoadResult Load(string path, int maxDimension = DefaultMaxDimension)
+    /// <summary>Returns paper-space layout names for a CAD file, or an empty list when unavailable.</summary>
+    public List<string> ListCadLayouts(string path)
+    {
+        var spec = FormatRegistry.Find(path);
+        if (spec is null || spec.Pack != Packs.Cad) return new List<string>();
+        var host = _paths.FindExtensionHost(spec.Pack);
+        if (host is null) return new List<string>();
+        return ExternalToolDecoder.ListCadLayouts(host, path);
+    }
+
+    public ImageLoadResult Load(string path, int maxDimension = DefaultMaxDimension, string? cadLayout = null, string? theme = null)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
@@ -57,7 +67,7 @@ public sealed class ImageLoader
             };
         }
 
-        if (ExternalToolDecoder.TryDecode(host, path, spec.Pack, maxDimension, out var extPixels, out var extError) && extPixels is not null)
+        if (ExternalToolDecoder.TryDecode(host, path, spec.Pack, maxDimension, out var extPixels, out var extError, cadLayout, theme) && extPixels is not null)
         {
             return ImageLoadResult.Ok(extPixels, spec.DisplayName);
         }

@@ -50,7 +50,7 @@ if (-not $Version) {
     [xml]$props = Get-Content -LiteralPath (Join-Path $root "Directory.Build.props") -Raw
     $Version = $props.Project.PropertyGroup.Version | Select-Object -First 1
 }
-if (-not $Version) { $Version = "0.1.0" }
+if (-not $Version) { $Version = "0.2.0" }
 Write-Host "== LookView $Version ($Configuration / $Runtime) ==" -ForegroundColor Cyan
 
 function Invoke-Publish([string]$Project, [string]$OutDir, [switch]$AotApp) {

@@ -55,6 +55,10 @@ public partial class MainWindow : Window
     private Point _panStartPointer;
     private double _panStartPanX, _panStartPanY;
 
+    // CAD layout switching (null = model space)
+    private string? _cadLayout;
+    private List<string> _cadLayouts = new();
+
     // Tiled loading for huge images
     private TiledImageSource? _tiled;
     private readonly Dictionary<long, Image> _tileCache = new();
@@ -191,6 +195,12 @@ public partial class MainWindow : Window
     private async Task LoadFileAsync(string path, bool addToRecent = true)
     {
         path = Path.GetFullPath(path);
+        bool sameFile = string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase);
+        if (!sameFile)
+        {
+            _cadLayout = null;
+            _cadLayouts = new List<string>();
+        }
         int gen = ++_loadGeneration;
 
         TitleText.Text = Path.GetFileName(path);
@@ -217,7 +227,8 @@ public partial class MainWindow : Window
             {
                 return;
             }
-            result = await Task.Run(() => _loader.Load(path, ImageLoader.DefaultMaxDimension));
+            var layout = _cadLayout;
+            result = await Task.Run(() => _loader.Load(path, ImageLoader.DefaultMaxDimension, layout));
         }
 
         if (gen != _loadGeneration) return; // a newer request superseded this one
@@ -1136,6 +1147,48 @@ public partial class MainWindow : Window
         }
     }
 
+    private void Layout_Click(object? sender, RoutedEventArgs e) => _ = CycleCadLayoutAsync();
+
+    /// <summary>Cycles model space → layout 1 → layout 2 → … → model space for CAD drawings.</summary>
+    private async Task CycleCadLayoutAsync()
+    {
+        if (_currentPath is null || !_hasImage) return;
+        var spec = FormatRegistry.Find(_currentPath);
+        if (spec is null || spec.Pack != Packs.Cad)
+        {
+            ShowToast("只有 CAD 图纸支持切换布局");
+            return;
+        }
+        var path = _currentPath;
+        if (_cadLayouts.Count == 0)
+        {
+            try { _cadLayouts = await Task.Run(() => _loader.ListCadLayouts(path)); }
+            catch { _cadLayouts = new List<string>(); }
+            if (!string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase)) return;
+        }
+
+        string? next;
+        if (_cadLayout is null)
+        {
+            if (_cadLayouts.Count == 0)
+            {
+                ShowToast("这张图纸没有其他布局（仅模型空间）");
+                return;
+            }
+            next = _cadLayouts[0];
+        }
+        else
+        {
+            int idx = _cadLayouts.FindIndex(x => string.Equals(x, _cadLayout, StringComparison.OrdinalIgnoreCase));
+            next = (idx < 0 || idx + 1 >= _cadLayouts.Count) ? null : _cadLayouts[idx + 1];
+        }
+        _cadLayout = next;
+        var total = _cadLayouts.Count + 1;
+        var pos = next is null ? 1 : _cadLayouts.FindIndex(x => string.Equals(x, next, StringComparison.OrdinalIgnoreCase)) + 2;
+        ShowToast(next is null ? $"模型空间（{pos}/{total}）" : $"布局：{next}（{pos}/{total}）");
+        await LoadFileAsync(path, addToRecent: false);
+    }
+
     // =====================================================================
     // File operations
     // =====================================================================
@@ -1325,6 +1378,7 @@ public partial class MainWindow : Window
         FitButton.IsEnabled = has;
         ActualButton.IsEnabled = has;
         RotateButton.IsEnabled = has;
+        LayoutButton.IsEnabled = has && _currentPath is not null && FormatRegistry.Find(_currentPath)?.Pack == Packs.Cad;
         DeleteButton.IsEnabled = has && _currentPath is not null;
         InfoButton.IsEnabled = has;
         FullscreenButton.IsEnabled = has;
@@ -1678,6 +1732,7 @@ public partial class MainWindow : Window
             case Key.D0 or Key.NumPad0: FitToWindow(); e.Handled = true; break;
             case Key.D1 or Key.NumPad1: ActualSize(); e.Handled = true; break;
             case Key.R: RotateView(); e.Handled = true; break;
+            case Key.L: _ = CycleCadLayoutAsync(); e.Handled = true; break;
             case Key.I: ToggleInfo(); e.Handled = true; break;
             case Key.P: Pin_Click(null, new RoutedEventArgs()); e.Handled = true; break;
             case Key.F11: SetFullscreen(!_isFullscreen); e.Handled = true; break;

@@ -7,7 +7,8 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
-        string? input = null, output = null, theme = "dark";
+        string? input = null, output = null, theme = "dark", layout = null;
+        bool listLayouts = false;
         int maxDim = 2400;
         for (int i = 0; i < args.Length; i++)
         {
@@ -17,12 +18,14 @@ internal static class Program
                 case "--output" when i + 1 < args.Length: output = args[++i]; break;
                 case "--max-dim" when i + 1 < args.Length: int.TryParse(args[++i], out maxDim); break;
                 case "--theme" when i + 1 < args.Length: theme = args[++i]; break;
-                case "--version": Console.WriteLine("LookView.Ext.Cad 0.1.0 (ACadSharp + SkiaSharp)"); return 0;
+                case "--layout" when i + 1 < args.Length: layout = args[++i]; break;
+                case "--list-layouts": listLayouts = true; break;
+                case "--version": Console.WriteLine("LookView.Ext.Cad 0.2.0 (ACadSharp + SkiaSharp)"); return 0;
             }
         }
-        if (string.IsNullOrWhiteSpace(input) || string.IsNullOrWhiteSpace(output))
+        if (string.IsNullOrWhiteSpace(input) || (!listLayouts && string.IsNullOrWhiteSpace(output)))
         {
-            Console.Error.WriteLine("usage: LookView.Ext.Cad --input <dwg|dxf> --output <png> [--max-dim N] [--theme dark|light]");
+            Console.Error.WriteLine("usage: LookView.Ext.Cad --input <dwg|dxf> --output <png> [--max-dim N] [--theme dark|light] [--layout <name>] | --list-layouts --input <dwg|dxf>");
             return 64;
         }
         if (!File.Exists(input))
@@ -32,8 +35,19 @@ internal static class Program
         }
         maxDim = Math.Clamp(maxDim, 256, 12000);
 
+        if (listLayouts)
+        {
+            if (!CadRenderer.ListLayouts(input, out var layouts, out var listError))
+            {
+                Console.Error.WriteLine(listError ?? "layout listing failed");
+                return 1;
+            }
+            Console.WriteLine(JsonSerializer.Serialize(new { ok = true, layouts }));
+            return 0;
+        }
+
         var sw = Stopwatch.StartNew();
-        if (!CadRenderer.TryRender(input, output, maxDim, theme != "light", out var stats, out var error))
+        if (!CadRenderer.TryRender(input, output!, maxDim, theme != "light", out var stats, out var error, layout))
         {
             Console.Error.WriteLine(error ?? "render failed");
             return 1;

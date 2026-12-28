@@ -19,7 +19,7 @@ internal static class Program
                 case "--input" when i + 1 < args.Length: input = args[++i]; break;
                 case "--output" when i + 1 < args.Length: output = args[++i]; break;
                 case "--max-dim" when i + 1 < args.Length: int.TryParse(args[++i], out maxDim); break;
-                case "--version": Console.WriteLine("LookView.Ext.Raster 0.1.0"); return 0;
+                case "--version": Console.WriteLine("LookView.Ext.Raster 0.2.0"); return 0;
             }
         }
         if (string.IsNullOrWhiteSpace(input) || string.IsNullOrWhiteSpace(output))

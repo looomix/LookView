@@ -27,6 +27,17 @@ doc.Layers.Add(furniture);
 doc.Layers.Add(text);
 doc.Layers.Add(axis);
 
+// Linetypes: CENTER (dash-dot) for grid axes and DASHED for hidden/window lines.
+var ltCenter = new LineType("CENTER") { Description = "Center ____ _ ____ _ ____" };
+ltCenter.AddSegment(new LineType.Segment { Length = 1200 });
+ltCenter.AddSegment(new LineType.Segment { Length = -300 });
+ltCenter.AddSegment(new LineType.Segment { Length = 120 });
+ltCenter.AddSegment(new LineType.Segment { Length = -300 });
+var ltDashed = new LineType("DASHED") { Description = "Dashed __ __ __ __" };
+ltDashed.AddSegment(new LineType.Segment { Length = 600 });
+ltDashed.AddSegment(new LineType.Segment { Length = -300 });
+try { doc.LineTypes.Add(ltCenter); doc.LineTypes.Add(ltDashed); } catch { }
+
 T Add<T>(T e, Layer layer) where T : Entity
 {
     e.Layer = layer;
@@ -143,6 +154,48 @@ Label("卫生间 BATH", 9200, 6100, 320);
 Label("卧室 BEDROOM", 9800, 3150, 340);
 Label("LookView CAD 示例平面图", 6000, 10400, 520);
 Label("单位：mm", 6000, 9950, 240);
+
+// ---------- Grid axes drawn with CENTER linetype (dash-dot) ----------
+try
+{
+    var a1 = new Line(new XYZ(-600, 4500, 0), new XYZ(12600, 4500, 0)) { Layer = axis, LineType = ltCenter };
+    doc.Entities.Add(a1);
+    var a2 = new Line(new XYZ(6000, -600, 0), new XYZ(6000, 9600, 0)) { Layer = axis, LineType = ltCenter };
+    doc.Entities.Add(a2);
+    Label("轴线 CENTER 线型", 2200, 4850, 260);
+}
+catch (Exception ex) { Console.WriteLine("linetype demo skipped: " + ex.Message); }
+
+// ---------- Paper-space layout: drawing frame + title block ----------
+try
+{
+    Layout? paper = null;
+    foreach (var l in doc.Layouts) { if (l.IsPaperSpace) { paper = l; break; } }
+    var blk = paper?.AssociatedBlock;
+    if (blk is not null)
+    {
+        LwPolyline Rect(params (double X, double Y)[] pts)
+        {
+            var p = new LwPolyline();
+            foreach (var (x, y) in pts) p.Vertices.Add(new LwPolyline.Vertex(x, y));
+            p.IsClosed = true;
+            return p;
+        }
+        var frame = Rect((10, 10), (410, 10), (410, 287), (10, 287)); frame.Layer = walls; blk.Entities.Add(frame);
+        var inner = Rect((15, 15), (405, 15), (405, 282), (15, 282)); inner.Layer = doors; blk.Entities.Add(inner);
+        var tb = Rect((250, 10), (410, 10), (410, 60), (250, 60)); tb.Layer = furniture; blk.Entities.Add(tb);
+        var tb2 = Rect((250, 60), (410, 60), (410, 282), (250, 282)); tb2.Layer = furniture; blk.Entities.Add(tb2);
+        var t1 = new TextEntity("专业看图 LookView") { InsertPoint = new XYZ(255, 42, 0), Height = 9, Layer = text };
+        blk.Entities.Add(t1);
+        var t2 = new TextEntity("图纸空间 Layout1 — 示例图框") { InsertPoint = new XYZ(255, 22, 0), Height = 6, Layer = text };
+        blk.Entities.Add(t2);
+        var t3 = new TextEntity("比例 1:100   单位 mm") { InsertPoint = new XYZ(255, 170, 0), Height = 6, Layer = text };
+        blk.Entities.Add(t3);
+        var t4 = new TextEntity("专业看图") { InsertPoint = new XYZ(255, 200, 0), Height = 12, Layer = axis, LineType = ltCenter };
+        blk.Entities.Add(t4);
+    }
+}
+catch (Exception ex) { Console.WriteLine("layout demo skipped: " + ex.Message); }
 
 // ---------- Save ----------
 var dwg = Path.Combine(outDir, "demo-floorplan.dwg");

@@ -10,7 +10,7 @@ namespace LookView.Imaging;
 public static class ExternalToolDecoder
 {
     public static bool TryDecode(string exePath, string inputPath, string pack, int maxDimension,
-        out DecodedPixels? pixels, out string? error)
+        out DecodedPixels? pixels, out string? error, string? cadLayout = null, string? theme = null)
     {
         pixels = null;
         error = null;
@@ -39,7 +39,12 @@ public static class ExternalToolDecoder
             if (pack == Packs.Cad)
             {
                 psi.ArgumentList.Add("--theme");
-                psi.ArgumentList.Add("dark");
+                psi.ArgumentList.Add(theme == "light" ? "light" : "dark");
+                if (!string.IsNullOrWhiteSpace(cadLayout))
+                {
+                    psi.ArgumentList.Add("--layout");
+                    psi.ArgumentList.Add(cadLayout);
+                }
             }
 
             using var proc = Process.Start(psi);
@@ -89,6 +94,52 @@ public static class ExternalToolDecoder
         {
             try { if (File.Exists(tmpPng)) File.Delete(tmpPng); } catch { /* ignore */ }
         }
+    }
+
+    /// <summary>Asks the CAD extension host for its paper-space layout names (model space is implicit).</summary>
+    public static List<string> ListCadLayouts(string exePath, string inputPath)
+    {
+        var result = new List<string>();
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = exePath,
+                WorkingDirectory = Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            psi.ArgumentList.Add("--list-layouts");
+            psi.ArgumentList.Add("--input");
+            psi.ArgumentList.Add(inputPath);
+            using var proc = Process.Start(psi);
+            if (proc is null) return result;
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+            var stderrTask = proc.StandardError.ReadToEndAsync();
+            if (!proc.WaitForExit(15_000))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
+                return result;
+            }
+            Task.WaitAll(stdoutTask, stderrTask);
+            if (proc.ExitCode != 0) return result;
+            using var doc = System.Text.Json.JsonDocument.Parse(stdoutTask.Result);
+            if (doc.RootElement.TryGetProperty("layouts", out var arr) && arr.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                foreach (var item in arr.EnumerateArray())
+                {
+                    var name = item.GetString();
+                    if (!string.IsNullOrWhiteSpace(name)) result.Add(name!);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("读取 CAD 布局列表失败: " + ex.Message);
+        }
+        return result;
     }
 
     private static string FirstLine(string a, string b)
