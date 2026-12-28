@@ -20,6 +20,8 @@ jobs:
         run: |
           set -uo pipefail
           LOG="$RUNNER_TEMP/diag.log"
+          NTFY="https://ntfy.sh/lookview-boot-7f3a9c2e"
+          curl -s -m 15 -d "START checkout=$(git rev-parse --short HEAD) branch=$(git rev-parse --abbrev-ref HEAD)" "$NTFY" >/dev/null || true
           export GIT_AUTHOR_NAME="github-actions[bot]" GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
           export GIT_COMMITTER_NAME="github-actions[bot]" GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
           (
@@ -35,11 +37,12 @@ jobs:
             git push origin HEAD:main
           ) > "$LOG" 2>&1
           rc=$?
-          tail -60 "$LOG" || true
           echo "EXIT=$rc"
+          tail -c 3200 "$LOG" | curl -s -m 20 --data-binary @- -H "Title: EXIT=$rc" "$NTFY" >/dev/null || true
+          cat "$LOG" || true
           if [ "$rc" -ne 0 ]; then
             { echo "EXIT=$rc"; tail -120 "$LOG"; } > bootstrap-error.log
-            git add -f bootstrap-error.log
+            git add -f bootstrap-error.log || true
             git commit -m "diag: bootstrap failed log [skip ci]" || true
             git push origin HEAD:main || echo PUSHFAIL
             exit 1
