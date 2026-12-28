@@ -1,0 +1,31 @@
+name: release-021
+
+on:
+  push:
+    branches: [ main ]
+
+permissions:
+  actions: write
+  contents: write
+
+jobs:
+  release:
+    if: "startsWith(github.event.head_commit.message, 'release-021:')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Tag v0.2.1 at clean commit and dispatch windows-release on the tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git rev-parse -q --verify "refs/tags/v0.2.1" >/dev/null; then echo "tag exists"; exit 0; fi
+          git tag -a v0.2.1 -m "LookView v0.2.1 — 文件关联与右键菜单" 16d3ce1802453144dd79876a6a72d5301652c0dc
+          git push origin refs/tags/v0.2.1
+          gh workflow run windows-release.yml --ref v0.2.1
