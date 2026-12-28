@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22C1B4"/>
+      <stop offset="0.55" stop-color="#2E86C8"/>
+      <stop offset="1" stop-color="#3B4FD8"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E4F5FF"/>
+      <stop offset="1" stop-color="#A6D4F4"/>
+    </linearGradient>
+    <clipPath id="irisClip">
+      <circle cx="256" cy="256" r="78"/>
+    </clipPath>
+  </defs>
+
+  <!-- 圆角方形底板 -->
+  <rect x="0" y="0" width="512" height="512" rx="116" fill="url(#bg)"/>
+
+  <!-- 眼白 -->
+  <path d="M 52 256 C 126 138 386 138 460 256 C 386 374 126 374 52 256 Z" fill="#F7FAFF" opacity="0.96"/>
+
+  <!-- 金色眼睑弧线 -->
+  <path d="M 104 186 C 148 140 196 130 232 136" fill="none" stroke="#E7C77E" stroke-width="11" stroke-linecap="round"/>
+  <path d="M 408 186 C 364 140 316 130 280 136" fill="none" stroke="#E7C77E" stroke-width="11" stroke-linecap="round"/>
+  <path d="M 100 334 C 160 384 352 384 412 334" fill="none" stroke="#E7C77E" stroke-width="11" stroke-linecap="round"/>
+
+  <!-- 虹膜：天空 + 太阳 + 群山 -->
+  <circle cx="256" cy="256" r="84" fill="#F7FAFF"/>
+  <circle cx="256" cy="256" r="78" fill="url(#sky)"/>
+  <g clip-path="url(#irisClip)">
+    <circle cx="292" cy="220" r="17" fill="#F3D28B"/>
+    <polygon points="170,340 236,222 300,340" fill="#5FC7C2"/>
+    <polygon points="214,340 276,244 330,340" fill="#2F4A8F"/>
+  </g>
+  <circle cx="256" cy="256" r="78" fill="none" stroke="#FFFFFF" stroke-width="8"/>
+</svg>

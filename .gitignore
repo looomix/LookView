@@ -1,0 +1,18 @@
+bin/
+obj/
+dist/
+artifacts/
+.vs/
+*.user
+*.suo
+TestResults/
+*.log
+# 图标由 tools/IconGen 从 assets/app-icon.svg 生成（build.ps1 自动执行），不入库
+src/LookView.App/Assets/app.ico
+src/LookView.App/Assets/app.png
+# 示例图纸由 tools/CadDemoGen 生成，不入库（仓库保留生成工具）
+samples/
+# 本地截图与内部探针工具不入库
+docs/screenshots/
+tools/ApiProbe/
+tools/IconGen/icon-source.png

@@ -1,0 +1,165 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="LookView.App.Views.MainWindow"
+        Title="LookView"
+        Icon="/Assets/app.ico"
+        Width="1280" Height="820" MinWidth="820" MinHeight="520"
+        WindowStartupLocation="CenterScreen"
+        Background="#0E1014" Foreground="#E7E9EE"
+        FontFamily="Microsoft YaHei UI, Segoe UI, Arial"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaChromeHints="NoChrome"
+        ExtendClientAreaTitleBarHeightHint="-1">
+
+  <Grid x:Name="RootGrid" RowDefinitions="36,44,*,28">
+
+    <!-- ===== 自定义标题栏 ===== -->
+    <Grid x:Name="TitleBar" Grid.Row="0" Background="#111318" ColumnDefinitions="Auto,*,Auto"
+          PointerPressed="TitleBar_PointerPressed">
+      <StackPanel Orientation="Horizontal" Margin="12,0" VerticalAlignment="Center" Spacing="8" IsHitTestVisible="False">
+        <Image Source="/Assets/app.png" Width="20" Height="20" VerticalAlignment="Center"/>
+        <TextBlock Text="LookView" FontSize="13" FontWeight="SemiBold" Foreground="#DDE1E8" VerticalAlignment="Center"/>
+        <Border Width="1" Height="14" Background="#2A2F39" Margin="4,0" VerticalAlignment="Center"/>
+        <TextBlock x:Name="TitleText" FontSize="12" Foreground="#8E97A6" VerticalAlignment="Center"
+                   MaxWidth="560" TextTrimming="CharacterEllipsis"/>
+      </StackPanel>
+
+      <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
+        <Button x:Name="PinButton" Classes="chrome" Content="置顶" FontSize="11" Click="Pin_Click"
+                ToolTip.Tip="窗口置顶 (P)"/>
+        <Button x:Name="MinButton" Classes="chrome" Content="—" Click="Min_Click" ToolTip.Tip="最小化"/>
+        <Button x:Name="MaxButton" Classes="chrome" Content="□" Click="Max_Click" ToolTip.Tip="最大化 / 还原"/>
+        <Button x:Name="CloseButton" Classes="chrome close" Content="✕" Click="Close_Click" ToolTip.Tip="关闭"/>
+      </StackPanel>
+    </Grid>
+
+    <!-- ===== 工具栏 ===== -->
+    <Border Grid.Row="1" Background="#111318" BorderBrush="#22262E" BorderThickness="0,1,0,1">
+      <Grid ColumnDefinitions="*,Auto">
+        <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+          <StackPanel Orientation="Horizontal" Spacing="2" Margin="10,0" VerticalAlignment="Center">
+            <Button x:Name="OpenButton" Classes="tool" Content="打开" Click="Open_Click" ToolTip.Tip="打开图片或图纸 (Ctrl+O)"/>
+            <Button x:Name="OpenFolderButton" Classes="tool" Content="文件夹" Click="OpenFolder_Click" ToolTip.Tip="用 LookView 打开整个文件夹，并记住这个选择"/>
+            <Border Width="1" Height="18" Background="#262B34" Margin="6,0"/>
+
+            <Button x:Name="PrevButton" Classes="tool" Content="‹ 上一张" Click="Prev_Click" ToolTip.Tip="上一张 (←)"/>
+            <Button x:Name="NextButton" Classes="tool" Content="下一张 ›" Click="Next_Click" ToolTip.Tip="下一张 (→)"/>
+            <Border Width="1" Height="18" Background="#262B34" Margin="6,0"/>
+
+            <Button x:Name="ZoomOutButton" Classes="tool" Content="−" FontSize="16" Click="ZoomOut_Click" ToolTip.Tip="缩小 (−)"/>
+            <Button x:Name="ZoomLabel" Classes="tool zoom" Content="100%" Click="ZoomLabel_Click" ToolTip.Tip="点击恢复 100% (1)"/>
+            <Button x:Name="ZoomInButton" Classes="tool" Content="+" FontSize="15" Click="ZoomIn_Click" ToolTip.Tip="放大 (+)"/>
+            <Button x:Name="FitButton" Classes="tool" Content="适应窗口" Click="Fit_Click" ToolTip.Tip="适应窗口 (0 / 空格)"/>
+            <Button x:Name="ActualButton" Classes="tool" Content="100%" Click="Actual_Click" ToolTip.Tip="原始大小 (1)"/>
+            <Button x:Name="RotateButton" Classes="tool" Content="旋转" Click="Rotate_Click" ToolTip.Tip="顺时针旋转 90° (R)"/>
+            <Border Width="1" Height="18" Background="#262B34" Margin="6,0"/>
+
+            <Button x:Name="DeleteButton" Classes="tool" Content="删除" Click="Delete_Click" ToolTip.Tip="移到回收站 (Delete)"/>
+            <Button x:Name="InfoButton" Classes="tool" Content="信息" Click="Info_Click" ToolTip.Tip="显示/隐藏信息面板 (I)"/>
+            <Button x:Name="FullscreenButton" Classes="tool" Content="全屏" Click="Fullscreen_Click" ToolTip.Tip="全屏 / 退出全屏 (F11)"/>
+            <Button x:Name="SettingsButton" Classes="tool" Content="设置 ▾" Click="Settings_Click" ToolTip.Tip="排序、背景与扩展包"/>
+          </StackPanel>
+        </ScrollViewer>
+        <TextBlock x:Name="ToolbarHint" Grid.Column="1" Margin="0,0,14,0" VerticalAlignment="Center"
+                   FontSize="11.5" Foreground="#5F6878" Text="滚轮缩放 · 拖动平移 · 双击切换适应/100%"/>
+      </Grid>
+    </Border>
+
+    <!-- ===== 主区域：视口 + 信息面板 ===== -->
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
+      <Grid x:Name="ViewportHost" Grid.Column="0" Background="#0B0C0F" ClipToBounds="True" DragDrop.AllowDrop="True">
+        <Canvas x:Name="ImageCanvas" Background="Transparent">
+          <Image x:Name="MainImage" Stretch="Fill" IsVisible="False" IsHitTestVisible="False"
+                 RenderTransformOrigin="0,0"
+                 RenderOptions.BitmapInterpolationMode="HighQuality"/>
+        </Canvas>
+
+        <!-- 空态 -->
+        <Border x:Name="EmptyPanel" Background="#0B0C0F">
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24,40" MaxWidth="640">
+              <Image Source="/Assets/app.png" Width="64" Height="64" HorizontalAlignment="Center"/>
+              <TextBlock Text="LookView" FontSize="26" FontWeight="Bold" Foreground="#F2F4F8"
+                         HorizontalAlignment="Center" Margin="0,16,0,0"/>
+              <TextBlock Text="专业、轻快、开源无广告的看图器" FontSize="13" Foreground="#8E97A6"
+                         HorizontalAlignment="Center" Margin="0,6,0,0"/>
+              <Button x:Name="EmptyOpenButton" Classes="primary" Content="打开图片或图纸"
+                      HorizontalAlignment="Center" Margin="0,20,0,0" Click="Open_Click"/>
+              <TextBlock Text="也可以把文件或文件夹直接拖到窗口里" FontSize="12" Foreground="#7C8594"
+                         HorizontalAlignment="Center" Margin="0,10,0,0"/>
+              <TextBlock Text="内置：JPG · PNG · GIF · WebP · BMP · ICO · SVG" FontSize="12" Foreground="#7C8594"
+                         HorizontalAlignment="Center" Margin="0,20,0,0"/>
+              <TextBlock Text="离线扩展包：TIFF · PSD · HEIC · AVIF · JXL · EXR · RAW ｜ CAD 图纸 DWG · DXF"
+                         FontSize="12" Foreground="#7C8594" HorizontalAlignment="Center" Margin="0,4,0,0"
+                         TextWrapping="Wrap" TextAlignment="Center"/>
+              <TextBlock x:Name="PacksStatusText" FontSize="11.5" Foreground="#5F6878"
+                         HorizontalAlignment="Center" Margin="0,8,0,0"/>
+              <TextBlock x:Name="RecentHeader" Text="最近打开" FontSize="12" Foreground="#8E97A6"
+                         HorizontalAlignment="Center" Margin="0,24,0,0" IsVisible="False"/>
+              <StackPanel x:Name="RecentPanel" Spacing="6" HorizontalAlignment="Center" Margin="0,8,0,0"/>
+            </StackPanel>
+          </ScrollViewer>
+        </Border>
+
+        <!-- 加载中 -->
+        <Border x:Name="LoadingPanel" IsVisible="False" Background="#AA0B0C0F">
+          <Border Background="#151920" BorderBrush="#2A303B" BorderThickness="1" CornerRadius="10"
+                  Padding="24,16" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <StackPanel Spacing="10">
+              <TextBlock Text="正在加载…" FontSize="13" Foreground="#D7DBE3" HorizontalAlignment="Center"/>
+              <ProgressBar IsIndeterminate="True" Width="180" Height="4" MinWidth="0" MinHeight="0"/>
+            </StackPanel>
+          </Border>
+        </Border>
+
+        <!-- 缺失扩展包 / 错误提示 -->
+        <Border x:Name="MessagePanel" IsVisible="False" Background="#0B0C0F">
+          <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="580" Margin="24">
+            <Border Width="56" Height="56" CornerRadius="14" Background="#1A2029" HorizontalAlignment="Center">
+              <TextBlock Text="!" FontSize="28" FontWeight="Bold" Foreground="#F0B44C"
+                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <TextBlock x:Name="MessageTitle" FontSize="20" FontWeight="SemiBold" Foreground="#F2F4F8"
+                       HorizontalAlignment="Center" Margin="0,16,0,0" TextWrapping="Wrap" TextAlignment="Center"/>
+            <TextBlock x:Name="MessageBody" FontSize="13" Foreground="#A6AEBC" HorizontalAlignment="Center"
+                       Margin="0,10,0,0" TextWrapping="Wrap" TextAlignment="Center" LineHeight="22"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10" Margin="0,20,0,0">
+              <Button x:Name="MessageAction" Classes="primary" Click="MessageAction_Click"/>
+              <Button x:Name="MessageSecondary" Classes="secondary" Click="MessageSecondary_Click"/>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- 轻提示 -->
+        <Border x:Name="ToastBorder" IsVisible="False" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                Margin="0,0,0,24" Background="#E61B1F27" BorderBrush="#3A4150" BorderThickness="1"
+                CornerRadius="8" Padding="14,8" IsHitTestVisible="False">
+          <TextBlock x:Name="ToastText" Foreground="#EDF0F5" FontSize="12"/>
+        </Border>
+      </Grid>
+
+      <!-- 信息面板 -->
+      <Border x:Name="InfoPanel" Grid.Column="1" Width="304" Background="#111318"
+              BorderBrush="#22262E" BorderThickness="1,0,0,0">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="16,14,16,22" Spacing="2">
+            <TextBlock Text="文件信息" FontSize="13" FontWeight="SemiBold" Foreground="#DDE1E8" Margin="0,0,0,8"/>
+            <StackPanel x:Name="InfoContent" Spacing="2"/>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+
+    <!-- ===== 状态栏 ===== -->
+    <Border Grid.Row="3" Background="#111318" BorderBrush="#22262E" BorderThickness="0,1,0,0">
+      <Grid ColumnDefinitions="Auto,*,Auto" Margin="12,0">
+        <TextBlock x:Name="StatusNav" Grid.Column="0" VerticalAlignment="Center" FontSize="11.5"
+                   Foreground="#8E97A6" Text="未打开图片"/>
+        <TextBlock x:Name="StatusCenter" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center"
+                   FontSize="11.5" Foreground="#8E97A6" TextTrimming="CharacterEllipsis" Margin="12,0"/>
+        <TextBlock x:Name="StatusRight" Grid.Column="2" VerticalAlignment="Center" FontSize="11.5"
+                   Foreground="#8E97A6"/>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

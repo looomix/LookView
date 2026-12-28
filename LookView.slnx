@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LookView.App/LookView.App.csproj" />
+    <Project Path="src/LookView.Core/LookView.Core.csproj" />
+    <Project Path="src/LookView.Extensions.Cad/LookView.Extensions.Cad.csproj" />
+    <Project Path="src/LookView.Extensions.Raster/LookView.Extensions.Raster.csproj" />
+    <Project Path="src/LookView.Imaging/LookView.Imaging.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LookView.Tests/LookView.Tests.csproj" />
+  </Folder>
+</Solution>
