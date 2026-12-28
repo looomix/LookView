@@ -72,6 +72,8 @@
           <Image x:Name="MainImage" Stretch="Fill" IsVisible="False" IsHitTestVisible="False"
                  RenderTransformOrigin="0,0"
                  RenderOptions.BitmapInterpolationMode="HighQuality"/>
+          <!-- 大图分块层：与 MainImage 共用同一个变换矩阵，按视口区域异步填充 512 瓦片 -->
+          <Canvas x:Name="TileLayer" IsVisible="False" IsHitTestVisible="False" RenderTransformOrigin="0,0"/>
         </Canvas>
 
         <!-- 空态 -->

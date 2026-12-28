@@ -55,6 +55,14 @@ public partial class MainWindow : Window
     private Point _panStartPointer;
     private double _panStartPanX, _panStartPanY;
 
+    // Tiled loading for huge images
+    private TiledImageSource? _tiled;
+    private readonly Dictionary<long, Image> _tileCache = new();
+    private readonly Queue<long> _tileOrder = new();
+    private int _tileGen;
+    private int _tileLevelIndex = -1;
+    private DispatcherTimer? _tileTimer;
+
     private static IBrush? _checkerBrush;
 
     public MainWindow()
@@ -148,6 +156,7 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
         StopAnimation();
+        ResetTiled();
         if (WindowState == WindowState.Normal)
         {
             _settings.WindowWidth = Bounds.Width;
@@ -203,6 +212,11 @@ public partial class MainWindow : Window
         }
         else
         {
+            // Huge core rasters open through the tiled pipeline (fast overview first, detail tiles on demand).
+            if (TiledImageSource.IsTiledCandidate(path, out _, out _) && await TryLoadTiledAsync(path, gen, addToRecent))
+            {
+                return;
+            }
             result = await Task.Run(() => _loader.Load(path, ImageLoader.DefaultMaxDimension));
         }
 
@@ -235,6 +249,7 @@ public partial class MainWindow : Window
     private void ApplyImage(DecodedPixels px)
     {
         StopAnimation();
+        ResetTiled();
         try
         {
             var writeable = new WriteableBitmap(new PixelSize(px.Width, px.Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
@@ -273,6 +288,223 @@ public partial class MainWindow : Window
             _hasImage = false;
             ShowToast("显示图片失败：" + ex.Message);
         }
+    }
+
+    // =====================================================================
+    // Tiled loading for very large images
+    // =====================================================================
+
+    private async Task<bool> TryLoadTiledAsync(string path, int gen, bool addToRecent)
+    {
+        var session = await Task.Run(() => TiledImageSource.TryOpen(path, out _));
+        if (gen != _loadGeneration)
+        {
+            session?.Dispose();
+            return true;
+        }
+        if (session is null) return false;
+
+        var overview = await Task.Run(() => session.GetOverview());
+        if (gen != _loadGeneration)
+        {
+            session.Dispose();
+            return true;
+        }
+        if (overview is null)
+        {
+            session.Dispose();
+            return false;
+        }
+
+        LoadingPanel.IsVisible = false;
+        _currentPath = path;
+        ApplyImage(overview);
+        // Coordinate space is the native pixel grid so that 100% means 1:1; the overview bitmap is stretched to it.
+        _imgW = session.Width;
+        _imgH = session.Height;
+        LayoutImage(resetPan: true);
+
+        _tiled = session;
+        TileLayer.IsVisible = true;
+        _tileLevelIndex = -1;
+        ScheduleTiles(0);
+
+        var spec = FormatRegistry.Find(path);
+        var res = ImageLoadResult.Ok(overview, spec?.DisplayName ?? "图片");
+        EnsureNavigator(path);
+        UpdateAfterLoad(path, res, addToRecent);
+        SchedulePreload();
+        return true;
+    }
+
+    private void ResetTiled()
+    {
+        _tileGen++;
+        if (_tileTimer is not null)
+        {
+            _tileTimer.Stop();
+            _tileTimer = null;
+        }
+        TileLayer.Children.Clear();
+        foreach (var img in _tileCache.Values) img.Source = null;
+        _tileCache.Clear();
+        _tileOrder.Clear();
+        TileLayer.IsVisible = false;
+        TileLayer.RenderTransform = null;
+        _tileLevelIndex = -1;
+        _tiled?.Dispose();
+        _tiled = null;
+    }
+
+    private void ScheduleTiles(int delayMs)
+    {
+        if (_tiled is null) return;
+        if (_tileTimer is null)
+        {
+            _tileTimer = new DispatcherTimer();
+            _tileTimer.Tick += (_, _) => { _tileTimer?.Stop(); UpdateTiles(); };
+        }
+        _tileTimer.Stop();
+        _tileTimer.Interval = TimeSpan.FromMilliseconds(delayMs);
+        _tileTimer.Start();
+    }
+
+    private void UpdateTiles()
+    {
+        var src = _tiled;
+        if (src is null || !_hasImage) return;
+        double vw = ViewportHost.Bounds.Width, vh = ViewportHost.Bounds.Height;
+        if (vw <= 1 || vh <= 1 || _imgW <= 0 || _imgH <= 0) return;
+
+        // Visible rectangle in image coordinates: map the four viewport corners back through the inverse transform.
+        double rad = _rotation * Math.PI / 180.0;
+        double cos = Math.Cos(rad), sin = Math.Sin(rad);
+        double cx = _imgW / 2.0, cy = _imgH / 2.0;
+        double vcx = vw / 2.0 + _panX, vcy = vh / 2.0 + _panY;
+        double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+        foreach (var (sx, sy) in new[] { (0.0, 0.0), (vw, 0.0), (0.0, vh), (vw, vh) })
+        {
+            double dx = sx - vcx, dy = sy - vcy;
+            double ux = (dx * cos + dy * sin) / _zoom;
+            double uy = (-dx * sin + dy * cos) / _zoom;
+            double px = ux + cx, py = uy + cy;
+            minX = Math.Min(minX, px); maxX = Math.Max(maxX, px);
+            minY = Math.Min(minY, py); maxY = Math.Max(maxY, py);
+        }
+        minX = Math.Max(0, minX); minY = Math.Max(0, minY);
+        maxX = Math.Min(_imgW, maxX); maxY = Math.Min(_imgH, maxY);
+        if (maxX <= minX || maxY <= minY) return;
+
+        // Pick the coarsest level that still provides at least ~1 level pixel per device pixel:
+        // a level pixel covers (imgW / levelW) image px, which at `zoom` spans zoom * imgW / levelW screen px.
+        double needW = _imgW * _zoom;
+        int chosen = src.FinestLevelIndex;
+        for (int i = src.Levels.Count - 1; i >= 0; i--)
+        {
+            if (src.Levels[i].Width >= needW * 0.9) { chosen = i; break; }
+        }
+
+        if (chosen == src.OverviewLevelIndex)
+        {
+            // The whole-image preview already covers this zoom; tiles would add nothing.
+            if (_tileLevelIndex != chosen)
+            {
+                _tileLevelIndex = chosen;
+                TileLayer.Children.Clear();
+                _tileCache.Clear();
+                _tileOrder.Clear();
+            }
+            return;
+        }
+
+        if (chosen != _tileLevelIndex)
+        {
+            _tileLevelIndex = chosen;
+            TileLayer.Children.Clear();
+            _tileCache.Clear();
+            _tileOrder.Clear();
+        }
+
+        var lv = src.Levels[chosen];
+        double scale = (double)_imgW / lv.Width;          // image px per level px
+        double tileImg = TiledImageSource.TileSize * scale; // image px covered by one tile
+        var grid = src.TileGrid(chosen);
+        int c0 = Math.Max(0, (int)Math.Floor(minX / tileImg) - 1);
+        int c1 = Math.Min(grid.Cols - 1, (int)Math.Floor(maxX / tileImg) + 1);
+        int r0 = Math.Max(0, (int)Math.Floor(minY / tileImg) - 1);
+        int r1 = Math.Min(grid.Rows - 1, (int)Math.Floor(maxY / tileImg) + 1);
+
+        int gen = _tileGen;
+        for (int r = r0; r <= r1; r++)
+        {
+            for (int c = c0; c <= c1; c++)
+            {
+                long key = ((long)chosen << 48) | ((long)c << 24) | (long)(uint)r;
+                if (_tileCache.ContainsKey(key)) continue;
+
+                // Reserve a hidden placeholder so the same tile is not requested twice while decoding.
+                var placeholder = new Image { Width = tileImg, Height = tileImg, Stretch = Stretch.Fill, IsVisible = false };
+                Canvas.SetLeft(placeholder, c * tileImg);
+                Canvas.SetTop(placeholder, r * tileImg);
+                TileLayer.Children.Add(placeholder);
+                _tileCache[key] = placeholder;
+                _tileOrder.Enqueue(key);
+
+                int cc = c, rr = r, level = chosen;
+                _ = Task.Run(() =>
+                {
+                    DecodedPixels? tile = null;
+                    try { tile = src.GetTile(level, cc, rr); } catch (Exception ex) { Log.Warn("分块解码失败: " + ex.Message); }
+                    if (tile is null) return;
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (gen != _tileGen || !_tileCache.TryGetValue(key, out var img)) return;
+                        try
+                        {
+                            img.Source = ToWriteableBitmap(tile);
+                            img.Width = tile.Width * scale;
+                            img.Height = tile.Height * scale;
+                            img.IsVisible = true;
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Warn("分块显示失败: " + ex.Message);
+                        }
+                    });
+                });
+            }
+        }
+
+        // Bound live tile memory (~1 MB each): drop oldest entries first.
+        while (_tileOrder.Count > 96)
+        {
+            long old = _tileOrder.Dequeue();
+            if (_tileCache.TryGetValue(old, out var oldImg))
+            {
+                if (oldImg.Parent is Canvas parent) parent.Children.Remove(oldImg);
+                oldImg.Source = null;
+                _tileCache.Remove(old);
+            }
+        }
+    }
+
+    private static WriteableBitmap ToWriteableBitmap(DecodedPixels px)
+    {
+        var writeable = new WriteableBitmap(new PixelSize(px.Width, px.Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+        using var fb = writeable.Lock();
+        int rowBytes = px.Width * 4;
+        if (fb.RowBytes == rowBytes)
+        {
+            Marshal.Copy(px.Bgra, 0, fb.Address, px.Bgra.Length);
+        }
+        else
+        {
+            for (int y = 0; y < px.Height; y++)
+            {
+                Marshal.Copy(px.Bgra, y * rowBytes, fb.Address + y * fb.RowBytes, rowBytes);
+            }
+        }
+        return writeable;
     }
 
     private void EnsureNavigator(string path)
@@ -333,6 +565,7 @@ public partial class MainWindow : Window
     private void ShowEmptyState()
     {
         StopAnimation();
+        ResetTiled();
         _loadGeneration++;
         _hasImage = false;
         _currentPath = null;
@@ -571,6 +804,13 @@ public partial class MainWindow : Window
         MainImage.Width = _imgW;
         MainImage.Height = _imgH;
         MainImage.RenderTransform = new MatrixTransform(matrix);
+        if (_tiled is not null)
+        {
+            TileLayer.Width = _imgW;
+            TileLayer.Height = _imgH;
+            TileLayer.RenderTransform = new MatrixTransform(matrix);
+            ScheduleTiles(45);
+        }
         ZoomLabel.Content = $"{Math.Round(_zoom * 100)}%";
         UpdateStatusRight();
 

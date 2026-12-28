@@ -167,7 +167,7 @@ public static class SkiaDecoder
     }
 
     /// <summary>Applies the EXIF orientation encoded in the file so callers always get an upright image.</summary>
-    private static SKBitmap ApplyOrigin(SKBitmap src, SKEncodedOrigin origin)
+    internal static SKBitmap ApplyOrigin(SKBitmap src, SKEncodedOrigin origin)
     {
         if (origin == SKEncodedOrigin.TopLeft) return src;
 
