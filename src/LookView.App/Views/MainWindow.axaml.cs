@@ -147,6 +147,7 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
+        StopAnimation();
         if (WindowState == WindowState.Normal)
         {
             _settings.WindowWidth = Bounds.Width;
@@ -212,6 +213,7 @@ public partial class MainWindow : Window
         if (result.Status == LoadStatus.Ok && result.Pixels is not null)
         {
             ApplyImage(result.Pixels);
+            StartAnimation(result.Animation);
             EnsureNavigator(path);
             UpdateAfterLoad(path, result, addToRecent);
             SchedulePreload();
@@ -232,6 +234,7 @@ public partial class MainWindow : Window
 
     private void ApplyImage(DecodedPixels px)
     {
+        StopAnimation();
         try
         {
             var writeable = new WriteableBitmap(new PixelSize(px.Width, px.Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
@@ -329,6 +332,7 @@ public partial class MainWindow : Window
 
     private void ShowEmptyState()
     {
+        StopAnimation();
         _loadGeneration++;
         _hasImage = false;
         _currentPath = null;
@@ -704,6 +708,105 @@ public partial class MainWindow : Window
         if (_fitMode || Math.Abs(_zoom - 1.0) > 0.001) ActualSize();
         else FitToWindow();
         e.Handled = true;
+    }
+
+    // =====================================================================
+    // Animation playback (GIF / animated WebP)
+    // =====================================================================
+
+    private AnimationData? _animation;
+    private WriteableBitmap? _animBitmap;
+    private DispatcherTimer? _animTimer;
+    private int _animFrame;
+    private int _animLoopsDone;
+    private bool _animPlaying;
+
+    private void StartAnimation(AnimationData? anim)
+    {
+        StopAnimation();
+        if (anim is null || !anim.IsAnimated) return;
+        if (MainImage.Source is not WriteableBitmap wb) return;
+        if (wb.PixelSize.Width != anim.Width || wb.PixelSize.Height != anim.Height) return;
+        _animation = anim;
+        _animBitmap = wb;
+        _animFrame = 0;
+        _animLoopsDone = 0;
+        _animPlaying = true;
+        _animTimer = new DispatcherTimer();
+        _animTimer.Tick += OnAnimTick;
+        ScheduleAnimTick();
+    }
+
+    private void ScheduleAnimTick()
+    {
+        if (_animTimer is null || _animation is null || _animation.DelaysMs.Count == 0) return;
+        int d = _animation.DelaysMs[Math.Clamp(_animFrame, 0, _animation.DelaysMs.Count - 1)];
+        _animTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(d, 10, 60000));
+        _animTimer.Start();
+    }
+
+    private void OnAnimTick(object? sender, EventArgs e)
+    {
+        _animTimer?.Stop();
+        if (!_animPlaying || _animation is null || _animBitmap is null) return;
+        var frames = _animation.Frames;
+        if (frames.Count <= 1) return;
+
+        int next = _animFrame + 1;
+        if (next >= frames.Count)
+        {
+            if (_animation.LoopCount > 0 && _animLoopsDone + 1 >= _animation.LoopCount)
+            {
+                _animPlaying = false; // finite loop count reached: rest on the last frame
+                return;
+            }
+            next = 0;
+            _animLoopsDone++;
+        }
+        _animFrame = next;
+        try
+        {
+            BlitFrame(_animBitmap, frames[_animFrame]);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("动画帧渲染失败: " + ex.Message);
+            _animPlaying = false;
+            return;
+        }
+        ScheduleAnimTick();
+    }
+
+    private static void BlitFrame(WriteableBitmap target, DecodedPixels px)
+    {
+        using var fb = target.Lock();
+        int rowBytes = px.Width * 4;
+        if (fb.RowBytes == rowBytes)
+        {
+            Marshal.Copy(px.Bgra, 0, fb.Address, px.Bgra.Length);
+        }
+        else
+        {
+            for (int y = 0; y < px.Height; y++)
+            {
+                Marshal.Copy(px.Bgra, y * rowBytes, fb.Address + y * fb.RowBytes, rowBytes);
+            }
+        }
+    }
+
+    private void StopAnimation()
+    {
+        _animPlaying = false;
+        if (_animTimer is not null)
+        {
+            _animTimer.Stop();
+            _animTimer.Tick -= OnAnimTick;
+            _animTimer = null;
+        }
+        _animation = null;
+        _animBitmap = null;
+        _animFrame = 0;
+        _animLoopsDone = 0;
     }
 
     // =====================================================================

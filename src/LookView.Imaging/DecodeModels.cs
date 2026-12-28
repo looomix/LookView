@@ -36,12 +36,16 @@ public sealed class ImageLoadResult
     public string? Decoder { get; init; }
     public string? FormatName { get; init; }
 
-    public static ImageLoadResult Ok(DecodedPixels pixels, string formatName) => new()
+    /// <summary>Present for animated GIF / WebP; Pixels then holds frame 0.</summary>
+    public AnimationData? Animation { get; init; }
+
+    public static ImageLoadResult Ok(DecodedPixels pixels, string formatName, AnimationData? animation = null) => new()
     {
         Status = LoadStatus.Ok,
         Pixels = pixels,
         Decoder = pixels.Decoder,
         FormatName = formatName,
+        Animation = animation,
     };
 
     public static ImageLoadResult Fail(string error) => new() { Status = LoadStatus.Failed, Error = error };

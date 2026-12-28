@@ -30,6 +30,14 @@ public sealed class ImageLoader
 
         if (spec.Pack == Packs.Core)
         {
+            if (AnimationDecoder.IsAnimationCandidate(path))
+            {
+                var anim = AnimationDecoder.TryDecode(path, maxDimension);
+                if (anim is not null && anim.IsAnimated)
+                {
+                    return ImageLoadResult.Ok(anim.Frames[0], spec.DisplayName, anim);
+                }
+            }
             if (SkiaDecoder.TryDecodeFile(path, maxDimension, out var pixels, out var error) && pixels is not null)
             {
                 return ImageLoadResult.Ok(pixels, spec.DisplayName);
