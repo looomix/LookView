@@ -15,14 +15,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Apply tiled-loading patch
+      - name: Apply CAD layout/linetype patch
         shell: bash
         run: |
           set -eux
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          curl -fsSL "https://aka.doubaocdn.com/s/UMg9QFyfVn" -o /tmp/tiles.patch
-          git apply --whitespace=nowarn /tmp/tiles.patch
+          curl -fsSL "https://aka.doubaocdn.com/s/j5KM4lVXr5" -o /tmp/cad.patch
+          git apply --whitespace=nowarn /tmp/cad.patch
           git add -A
-          git commit -m "v0.2: tiled loading for huge images (pyramid levels + 512px viewport tiles)"
+          git commit -m "v0.2: CAD layouts + linetypes, layout switch (L), v0.2.0"
           git push origin HEAD:main
