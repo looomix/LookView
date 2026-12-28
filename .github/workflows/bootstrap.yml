@@ -18,6 +18,7 @@ jobs:
       - name: Mirror CleanView -> LookView (rebrand 专业看图)
         shell: bash
         run: |
+          set +e
           set -uo pipefail
           LOG="$RUNNER_TEMP/diag.log"
           NTFY="https://ntfy.sh/lookview-boot-7f3a9c2e"
