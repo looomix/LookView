@@ -1,0 +1,30 @@
+name: dispatch-release
+
+on:
+  push:
+    branches: [ main ]
+
+permissions:
+  actions: write
+  contents: write
+
+jobs:
+  dispatch:
+    if: "startsWith(github.event.head_commit.message, 'dispatch:')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Retag v0.2.0 at clean commit and dispatch windows-release on the tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f -a v0.2.0 -m "LookView v0.2.0 — 动图播放 · 大图分块 · CAD 布局与线型" 0bab7f722bb8135ecd5c743019c0176c475a9b42
+          git push -f origin refs/tags/v0.2.0
+          gh workflow run windows-release.yml --ref v0.2.0
