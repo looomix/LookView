@@ -1,0 +1,60 @@
+name: bootstrap-lookview
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    if: "!startsWith(github.event.head_commit.message, 'bootstrap: done')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Mirror CleanView -> LookView (rebrand 专业看图)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/looomix/CleanView.git /tmp/cv
+          rm -f /tmp/cv/ci-failure.log
+          rsync -a --exclude '.git' --exclude 'ci-failure.log' /tmp/cv/ ./
+          rm -f ci-failure.log
+          python3 - <<'PY'
+          import os
+          exts = {'.cs','.axaml','.csproj','.slnx','.props','.config','.md','.ps1','.yml','.yaml','.svg','.json','.manifest'}
+          repl = [('CleanView','LookView'),('cleanview','lookview'),('CLEANVIEW','LOOKVIEW'),
+                  ('干净看图软件','专业看图'),('干净看图','专业看图'),('干净、轻快、开源无广告的看图器','专业、轻快、开源无广告的看图器')]
+          for dp, dn, fn in os.walk('.'):
+              if '.git' in dp.split(os.sep): continue
+              for f in fn:
+                  p = os.path.join(dp, f)
+                  if f == '.gitignore' or os.path.splitext(f)[1].lower() in exts:
+                      try: s = open(p, encoding='utf-8').read()
+                      except UnicodeDecodeError: continue
+                      o = s
+                      for a, b in repl: s = s.replace(a, b)
+                      if s != o: open(p, 'w', encoding='utf-8', newline='').write(s)
+          names = []
+          for dp, dn, fn in os.walk('.'):
+              if '.git' in dp.split(os.sep): continue
+              for n in dn + fn:
+                  if 'CleanView' in n: names.append(os.path.join(dp, n))
+          for p in sorted(names, key=lambda x: -x.count(os.sep)):
+              os.rename(p, os.path.join(os.path.dirname(p), os.path.basename(p).replace('CleanView', 'LookView')))
+          bp = 'build.ps1'
+          s = open(bp, encoding='utf-8').read()
+          anchor = '$iconSvg = Join-Path $root "assets\\app-icon.svg"'
+          assert anchor in s, 'icon anchor not found'
+          s = s.replace(anchor, anchor + '\nNew-Item -ItemType Directory -Force -Path (Split-Path $iconIco -Parent) | Out-Null', 1)
+          open(bp, 'w', encoding='utf-8', newline='').write(s)
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -q .github/workflows/bootstrap.yml
+          git add -A
+          git commit -m "bootstrap: done — LookView (专业看图) v0.1.0 mirrored from CleanView with rebrand"
+          git push origin HEAD:main
