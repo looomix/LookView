@@ -12,8 +12,12 @@ repl = [
     ('干净、轻快、开源无广告的看图器', '专业、轻快、开源无广告的看图器'),
 ]
 
+def skip(dp):
+    norm = dp.replace(os.sep, '/')
+    return '.git' in dp.split(os.sep) or '.github/workflows' in norm
+
 for dp, dn, fn in os.walk('.'):
-    if '.git' in dp.split(os.sep):
+    if skip(dp):
         continue
     for f in fn:
         p = os.path.join(dp, f)
@@ -30,7 +34,7 @@ for dp, dn, fn in os.walk('.'):
 
 names = []
 for dp, dn, fn in os.walk('.'):
-    if '.git' in dp.split(os.sep):
+    if skip(dp):
         continue
     for n in dn + fn:
         if 'CleanView' in n:
