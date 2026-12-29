@@ -12,11 +12,39 @@ jobs:
       - uses: actions/checkout@v4
       - name: Apply payload
         run: |
-          set -e
-          curl -fsSL "https://aka.doubaocdn.com/s/lgGRDClARC" -o /tmp/src.zip
-          unzip -q -o /tmp/src.zip -d /tmp/src
-          cp -r /tmp/src/. .
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if git diff --cached --quiet; then echo "no changes"; else git commit -m "chore(release): LookView v0.3.1 现代安装器与终审修复"; git push origin HEAD:main; fi
+          {
+            echo "== apply start =="
+            curl -fsSL "https://aka.doubaocdn.com/s/lgGRDClARC" -o /tmp/src.zip
+            echo "curl_exit=$?"
+            ls -la /tmp/src.zip
+            unzip -q -o /tmp/src.zip -d /tmp/src
+            echo "unzip_exit=$?"
+            ls -la /tmp/src | head -5
+            cp -r /tmp/src/. .
+            echo "cp_exit=$?"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            echo "add_exit=$?"
+            git status --short | head -30
+            if git diff --cached --quiet; then
+              echo "no changes"
+            else
+              git commit -m "chore(release): LookView v0.3.1 现代安装器与终审修复"
+              echo "commit_exit=$?"
+              git push origin HEAD:main
+              echo "push_exit=$?"
+            fi
+          } > /tmp/apply.log 2>&1
+          cat /tmp/apply.log
+          cp /tmp/apply.log /tmp/apply-log-copy.txt
+      - name: Publish debug log to branch
+        if: always()
+        run: |
+          rm -rf /tmp/dbg && mkdir -p /tmp/dbg && cd /tmp/dbg
+          git init -b debug-log-v031
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          cp /tmp/apply-log-copy.txt apply.log || echo "no log" > apply.log
+          git add apply.log
+          git -c user.name=bot -c user.email=bot@example.com commit -m "debug log"
+          git push -f origin debug-log-v031
