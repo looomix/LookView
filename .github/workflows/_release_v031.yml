@@ -1,0 +1,62 @@
+name: _release_v031
+on:
+  push:
+    branches: [ops-release-v031]
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Cancel superseded queued run
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel 52436978624 || true
+
+      - name: Checkout v0.3.1 tag
+        uses: actions/checkout@v4
+        with:
+          ref: v0.3.1
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build & package (NativeAOT app + extension hosts + modern installer)
+        shell: pwsh
+        run: |
+          & ./build.ps1 -Aot *> build.log
+          $code = $LASTEXITCODE
+          Get-Content build.log -Tail 80
+          if ($code -ne 0) { exit 1 }
+
+      - name: Publish GitHub Release v0.3.1
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $tag = 'v0.3.1'
+          $files = Get-ChildItem dist -File | Where-Object { $_.Name -like 'LookView-*.zip' -or $_.Name -like 'LookView-Setup-*.exe' } | ForEach-Object { $_.FullName }
+          if (-not $files) { throw 'no release assets in dist' }
+          $notes = "LookView v0.3.1 — 干净、轻快、免费开源的 Windows 看图软件`n`n- 新增现代安装程序 LookView-Setup-0.3.1-win-x64.exe：深色极光界面 + 线条流动进度条，内嵌完整包与约 45 MB 轻量卸载程序，支持覆盖升级、桌面/开始菜单快捷方式与 Windows 应用登记。`n- 全项目终审修复：大图分块层级尺寸对齐与越界防护、CAD 布局切换防重入与取消恢复、仅大小写改名、关闭窗口作废后台加载、动图解码可取消、排序后导航计数刷新、旋转后适应窗口百分比准确。`n- 建议普通用户下载安装版 LookView-Setup；免安装用户可选择完整便携 zip 或仅核心 + 离线专业格式扩展包。"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit $tag --title "LookView $tag" --notes $notes
+            gh release upload $tag $files --clobber
+          } else {
+            gh release create $tag $files --title "LookView $tag" --notes $notes
+          }
+
+      - name: Delete one-off branch
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE repos/looomix/LookView/git/refs/heads/ops-release-v031 || true
