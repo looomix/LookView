@@ -35,22 +35,6 @@ public static class AnimationDecoder
     public static int TotalPlaysFromRepetition(long repetitionCount)
         => repetitionCount < 0 ? 0 : (int)Math.Min(repetitionCount + 1, int.MaxValue);
 
-    /// <summary>Quickly reports whether the file holds more than one frame (cheap header-only probe).</summary>
-    public static bool HasMultipleFrames(string path)
-    {
-        try
-        {
-            using var fs = File.OpenRead(path);
-            using var managed = new SKManagedStream(fs, disposeManagedStream: false);
-            using var codec = SKCodec.Create(managed);
-            return codec is not null && codec.FrameCount > 1;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     /// <summary>Returns null when the file is a still image, cannot be read, or exceeds the safety limits.</summary>
     public static AnimationData? TryDecode(string path, int maxDimension, CancellationToken ct = default)
     {
@@ -74,6 +58,7 @@ public static class AnimationDecoder
             int h = Math.Max(1, (int)MathF.Round(srcH * scale));
 
             long frameBytes = (long)w * h * 4;
+            if (frameBytes <= 0 || frameBytes > MaxFrameBufferBytes) return null;
             int limitByMemory = (int)Math.Min(MaxFrames, Math.Max(1, MaxFrameBufferBytes / Math.Max(1, frameBytes)));
             bool truncated = frameCount > limitByMemory;
             int count = Math.Min(frameCount, limitByMemory);
@@ -110,6 +95,7 @@ public static class AnimationDecoder
                     if (code is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
                     {
                         if (i == 0) return null;
+                        anim.Truncated = true;
                         break;
                     }
                     var copy = new byte[frameBytes];

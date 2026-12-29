@@ -115,7 +115,7 @@
     <!-- ===== 主区域：视口 + 信息面板 ===== -->
     <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
       <Grid x:Name="ViewportHost" Grid.Column="0" Background="#0B0C0F" ClipToBounds="True" DragDrop.AllowDrop="True">
-        <Canvas x:Name="ImageCanvas" Background="Transparent">
+        <Canvas Background="Transparent">
           <Image x:Name="MainImage" Stretch="Fill" IsVisible="False" IsHitTestVisible="False"
                  RenderTransformOrigin="0,0"
                  RenderOptions.BitmapInterpolationMode="HighQuality"/>

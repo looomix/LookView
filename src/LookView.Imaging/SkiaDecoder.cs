@@ -105,7 +105,9 @@ public static class SkiaDecoder
         {
             using (var ms = new MemoryStream(data, writable: false))
             {
-                if (TryDecodeStream(ms, maxDimension, out result, out error, out _)) return true;
+                if (TryDecodeStream(ms, maxDimension, out result, out error, out var kind)) return true;
+                // Honour the decompression-bomb cap instead of falling through to the unguarded fallback decode.
+                if (kind == LoadFailureKind.TooLarge) { result = null; return false; }
             }
             using var bmp = SKBitmap.Decode(data);
             if (bmp is null)
@@ -125,7 +127,8 @@ public static class SkiaDecoder
 
     private static bool FinishFromBitmap(SKBitmap bmp, int maxDimension, out DecodedPixels? result)
     {
-        using var normalised = Normalise(bmp);
+        SKBitmap normalised = Normalise(bmp);
+        SKBitmap? ownedNormalised = ReferenceEquals(normalised, bmp) ? null : normalised;
         SKBitmap final = normalised;
         SKBitmap? resized = null;
         try
@@ -155,6 +158,7 @@ public static class SkiaDecoder
         finally
         {
             resized?.Dispose();
+            ownedNormalised?.Dispose();
         }
     }
 
@@ -227,7 +231,7 @@ public static class SkiaDecoder
 
     private static SKBitmap Normalise(SKBitmap src)
     {
-        if (src.ColorType == SKColorType.Bgra8888 && src.AlphaType == SKAlphaType.Premul) return src.Copy();
+        if (src.ColorType == SKColorType.Bgra8888 && src.AlphaType == SKAlphaType.Premul) return src;
         var info = new SKImageInfo(src.Width, src.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
         var dst = new SKBitmap(info);
         using var canvas = new SKCanvas(dst);

@@ -59,10 +59,23 @@ internal static class SettingsDialog
         // ---------- 扩展包与数据 ----------
         var pPacks = NewPage("扩展包与数据", "离线扩展包状态、数据位置与运行模式。");
         pPacks.Children.Add(SubTitle("离线扩展包"));
-        pPacks.Children.Add(Body($"专业格式（TIFF / PSD / HEIC / RAW…）：{Status(paths.IsPackInstalled(Packs.Raster))}"));
-        pPacks.Children.Add(Body($"CAD 图纸（DWG / DXF）：{Status(paths.IsPackInstalled(Packs.Cad))}"));
+        var rasterStatus = Body("");
+        var cadStatus = Body("");
+        void RefreshPackStatus()
+        {
+            rasterStatus.Text = $"专业格式（TIFF / PSD / HEIC / RAW…）：{Status(paths.IsPackInstalled(Packs.Raster))}";
+            cadStatus.Text = $"CAD 图纸（DWG / DXF）：{Status(paths.IsPackInstalled(Packs.Cad))}";
+        }
+        RefreshPackStatus();
+        pPacks.Children.Add(rasterStatus);
+        pPacks.Children.Add(cadStatus);
+        async Task OpenPacksAsync()
+        {
+            await PacksDialog.ShowAsync(box, paths);
+            RefreshPackStatus();
+        }
         pPacks.Children.Add(ButtonRow(
-            ("扩展包管理…", async () => await PacksDialog.ShowAsync(box, paths)),
+            ("扩展包管理…", () => _ = OpenPacksAsync()),
             ("打开扩展包目录", () => SystemActions.OpenFolder(paths.ExtensionsDir, create: true))));
 
         pPacks.Children.Add(SubTitle("数据与日志"));
@@ -151,9 +164,10 @@ internal static class SettingsDialog
         pAbout.Children.Add(KeyValue("运行模式", paths.IsPortable ? "便携模式" : "标准模式"));
         pAbout.Children.Add(KeyValue("数据目录", paths.DataDir));
         pAbout.Children.Add(KeyValue("项目主页", AppInfo.ProjectUrl));
+        pAbout.Children.Add(KeyValue("联系邮箱", AppInfo.ContactEmail));
         pAbout.Children.Add(ButtonRow(
             ("快捷键与操作帮助 (F1)…", async () => await ShortcutsDialog.ShowAsync(box)),
-            ("关于 LookView…", async () => await Dialogs.ShowMessageAsync(box, "关于 LookView", "LookView " + AppInfo.Version, AboutText(paths), 560, 480))));
+            ("关于 LookView…", async () => await Dialogs.ShowMessageAsync(box, "关于 LookView", "LookView " + AppInfo.Version, AppInfo.BuildAboutText(paths), 560, 520))));
         pages.Add(pAbout);
 
         // ---------- 左侧导航 + 右侧页面 ----------
@@ -211,23 +225,6 @@ internal static class SettingsDialog
     }
 
     private static string Status(bool installed) => installed ? "已安装 ✓" : "未安装";
-
-    private static string AboutText(AppPaths paths) =>
-        "LookView（中文名：专业看图）是一款完全免费、开源、无广告、无会员、不联网的 Windows 看图软件。\n\n" +
-        "内核只保留最常用的轻量解码（JPEG / PNG / GIF / WebP / BMP / ICO / SVG）；\n" +
-        "专业格式（TIFF / PSD / HEIC / AVIF / JXL / EXR / RAW）与 CAD 图纸（DWG / DXF）\n" +
-        "由可选的离线扩展包提供，不驻留后台、不拖慢启动。\n\n" +
-        "【运行环境】\n" +
-        $"版本      {AppInfo.Version}\n" +
-        $"运行模式  {(paths.IsPortable ? "便携模式（数据在程序目录 Data\\）" : "标准模式（数据在 %LOCALAPPDATA%\\LookView）")}\n" +
-        $"数据目录  {paths.DataDir}\n" +
-        $"扩展目录  {paths.ExtensionsDir}\n" +
-        $"日志文件  {Path.Combine(paths.LogDir, "lookview.log")}\n\n" +
-        "【开源与许可】\n" +
-        "许可证 GNU GPL-3.0\n" +
-        $"项目主页  {AppInfo.ProjectUrl}\n" +
-        $"发布页面  {AppInfo.ReleasesUrl}\n\n" +
-        "快捷键与操作说明请按 F1 查看。";
 
     private static StackPanel NewPage(string title, string subtitle)
     {

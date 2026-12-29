@@ -88,7 +88,8 @@ public sealed class FileNavigator
     public int NeighbourIndex(int fromIndex, int delta, bool loop)
     {
         if (_files.Count == 0) return -1;
-        if (fromIndex < 0) return 0;
+        // No current item in the list (e.g. current file is hidden/excluded): enter from the matching edge.
+        if (fromIndex < 0) return delta >= 0 ? 0 : _files.Count - 1;
         var i = fromIndex + delta;
         if (loop)
         {
@@ -138,10 +139,15 @@ public sealed class NaturalComparer : IComparer<string>
         {
             if (char.IsDigit(x[i]) && char.IsDigit(y[j]))
             {
-                long nx = 0, ny = 0;
-                while (i < x.Length && char.IsDigit(x[i])) nx = nx * 10 + (x[i++] - '0');
-                while (j < y.Length && char.IsDigit(y[j])) ny = ny * 10 + (y[j++] - '0');
-                if (nx != ny) return nx.CompareTo(ny);
+                // Compare digit runs by significant length then lexicographically: no overflow on very long numbers.
+                int si = i, sj = j;
+                while (i < x.Length && char.IsDigit(x[i])) i++;
+                while (j < y.Length && char.IsDigit(y[j])) j++;
+                var dx = x.AsSpan(si, i - si).TrimStart('0');
+                var dy = y.AsSpan(sj, j - sj).TrimStart('0');
+                if (dx.Length != dy.Length) return dx.Length.CompareTo(dy.Length);
+                int dc = dx.SequenceCompareTo(dy);
+                if (dc != 0) return dc;
             }
             else
             {

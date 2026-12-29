@@ -87,8 +87,19 @@ internal static class PacksDialog
         var url = AppInfo.ReleasesUrl;
         copyUrl.Click += async (_, _) =>
         {
-            var cb = TopLevel.GetTopLevel(box)?.Clipboard;
-            if (cb is not null) await cb.SetTextAsync(url);
+            try
+            {
+                var cb = TopLevel.GetTopLevel(box)?.Clipboard;
+                if (cb is not null)
+                {
+                    await cb.SetTextAsync(url);
+                    copyUrl.Content = "已复制 ✓";
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("复制失败: " + ex.Message);
+            }
         };
         urlRow.Children.Add(copyUrl);
         var openUrl = new Button { Content = "在浏览器中打开发布页", Classes = { "link" }, FontSize = 11.5 };

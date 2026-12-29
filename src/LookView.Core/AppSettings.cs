@@ -153,7 +153,12 @@ public sealed class SettingsStore
         => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : fallback;
 
     private static SortMode ReadEnum(JsonElement root, string name, SortMode fallback)
-        => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && Enum.TryParse<SortMode>(v.GetString(), true, out var mode)
-            ? mode
-            : fallback;
+    {
+        if (root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
+            && Enum.TryParse<SortMode>(v.GetString(), true, out var mode) && Enum.IsDefined(mode))
+        {
+            return mode;
+        }
+        return fallback;
+    }
 }

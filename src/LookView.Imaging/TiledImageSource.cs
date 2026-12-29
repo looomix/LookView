@@ -18,7 +18,7 @@ public sealed class TiledImageSource : IDisposable
     public const int TileThreshold = 4096;
     public const long MaxSourcePixels = 600_000_000;
 
-    public sealed record Level(int Index, int Width, int Height);
+    public sealed record Level(int Width, int Height);
 
     private readonly string _path;
     private readonly SKEncodedOrigin _origin;
@@ -54,17 +54,14 @@ public sealed class TiledImageSource : IDisposable
 
         // Levels: finest first. Level 0 is native resolution when it fits the pixel budget.
         int lw = Width, lh = Height;
-        int idx = 0;
         while (true)
         {
             if ((long)lw * lh <= LevelPixelBudget)
             {
-                _levels.Add(new Level(idx, lw, lh));
-                idx++;
+                _levels.Add(new Level(lw, lh));
             }
             int nw = Math.Max(1, lw / 2), nh = Math.Max(1, lh / 2);
             if (Math.Max(nw, nh) <= 1024) break;
-            if (lw == 1 && lh == 1) break;
             lw = nw;
             lh = nh;
         }

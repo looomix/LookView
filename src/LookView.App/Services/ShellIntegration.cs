@@ -22,8 +22,6 @@ public sealed class ShellIntegration
 
     public static bool IsSupported => OperatingSystem.IsWindows();
 
-    public string ExePath => _exePath;
-
     // ------------------------------------------------------------------ state
 
     public bool IsGroupRegistered(string pack)
@@ -78,7 +76,9 @@ public sealed class ShellIntegration
 
             if (!ShellIntegrationSpec.Groups.Any(IsGroupRegistered))
             {
+                // No association groups left: the Applications key and per-extension backups are unnecessary.
                 DeleteTree(ShellIntegrationSpec.ApplicationKey);
+                DeleteTree(ShellIntegrationSpec.IntegrationKey);
             }
             NotifyShell();
         }
@@ -165,6 +165,9 @@ public sealed class ShellIntegration
                 if (integ is not null && integ.GetValue(backupName) is null)
                 {
                     var previous = ReadDefault(ShellIntegrationSpec.ClassesKey(ext));
+                    // If the current default already points at our own ProgID (e.g. re-registering after an
+                    // interrupted uninstall), treat it as "no previous app" so uninstalling won't leave a dead ProgID.
+                    if (string.Equals(previous, progId, StringComparison.OrdinalIgnoreCase)) previous = null;
                     integ.SetValue(backupName, previous ?? ShellIntegrationSpec.NoPreviousDefault, RegistryValueKind.String);
                 }
             }

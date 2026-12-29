@@ -369,5 +369,57 @@ public class StabilityAndRulesTests
         Assert.StartsWith("0.3.", AppInfo.Version);
         Assert.Equal("https://github.com/looomix/LookView", AppInfo.ProjectUrl);
         Assert.StartsWith("https://github.com/looomix/LookView/releases", AppInfo.ReleasesUrl);
+        Assert.Equal("wu011111@gmail.com", AppInfo.ContactEmail);
+
+        string dir = NewTempDir();
+        try
+        {
+            var paths = AppPaths.CreatePortable(dir);
+            string about = AppInfo.BuildAboutText(paths);
+            Assert.Contains(AppInfo.ContactEmail, about);
+            Assert.Contains(paths.DataDir, about);
+            Assert.Contains("GNU GPL-3.0", about);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Settings_InvalidSortMode_FallsBackToName()
+    {
+        var dir = NewTempDir();
+        try
+        {
+            var paths = AppPaths.CreatePortable(dir);
+            paths.EnsureDataDirectories();
+            File.WriteAllText(paths.SettingsFile, "{\"sortMode\":\"99\"}");
+            Assert.Equal(SortMode.Name, new SettingsStore(paths).Load().SortMode);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void FileNavigator_NoCurrentItem_EntersFromMatchingEdge()
+    {
+        var dir = NewTempDir();
+        try
+        {
+            string a = Path.Combine(dir, "a.png"), b = Path.Combine(dir, "b.png");
+            File.WriteAllBytes(a, new byte[] { 1 });
+            File.WriteAllBytes(b, new byte[] { 1 });
+            var nav = FileNavigator.FromFiles(dir, new[] { a, b }, SortMode.Name);
+            Assert.Equal(0, nav.NeighbourIndex(-1, 1, loop: true));
+            Assert.Equal(1, nav.NeighbourIndex(-1, -1, loop: true));
+            Assert.Equal(0, nav.NeighbourIndex(-1, 1, loop: false));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 }

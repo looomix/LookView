@@ -36,11 +36,18 @@ public static class ExifReader
         if (data.Length < 4 || data[0] != 0xFF || data[1] != 0xD8) return Array.Empty<ExifEntry>();
 
         int pos = 2;
-        while (pos + 4 <= data.Length)
+        while (pos + 2 <= data.Length)
         {
             if (data[pos] != 0xFF) break;
+            while (pos + 2 < data.Length && data[pos + 1] == 0xFF) pos++; // legal fill 0xFF bytes before a marker
+            if (pos + 4 > data.Length) break;
             byte marker = data[pos + 1];
             if (marker is 0xD9 or 0xDA) break; // EOI / SOS
+            if (marker is 0xD8 or 0x01 || (marker >= 0xD0 && marker <= 0xD7))
+            {
+                pos += 2; // standalone markers without a length field
+                continue;
+            }
             int len = (data[pos + 2] << 8) | data[pos + 3];
             if (len < 2 || pos + 2 + len > data.Length) break;
             if (marker == 0xE1 && len >= 8 &&
