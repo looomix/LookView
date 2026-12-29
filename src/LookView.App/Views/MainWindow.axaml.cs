@@ -130,7 +130,7 @@ public partial class MainWindow : Window
 
         Opened += OnOpened;
         Closing += OnClosing;
-        SizeChanged += (_, _) => UpdateToolbarHint();
+        SizeChanged += (_, e) => UpdateToolbarHint(e.NewSize.Width);
 
         ViewportHost.SizeChanged += (_, _) =>
         {
@@ -151,15 +151,18 @@ public partial class MainWindow : Window
     // =====================================================================
 
     /// <summary>窗口较窄时隐藏工具栏右侧的操作提示，优先保证“帮助 / 设置”等所有按钮完整可见。</summary>
-    private void UpdateToolbarHint()
+    private void UpdateToolbarHint(double width)
     {
-        try { ToolbarHint.IsVisible = Bounds.Width >= 1600; }
+        try
+        {
+            ToolbarHint.IsVisible = WindowState == WindowState.Maximized || WindowState == WindowState.FullScreen || width >= 1600;
+        }
         catch { /* 布局尚未就绪时忽略 */ }
     }
 
     private void OnOpened(object? sender, EventArgs e)
     {
-        UpdateToolbarHint();
+        UpdateToolbarHint(Bounds.Width);
         // Never open larger than the current screen's work area (e.g. first run on a 1366x768 laptop).
         try
         {
