@@ -52,8 +52,9 @@ public static class AnimationDecoder
     }
 
     /// <summary>Returns null when the file is a still image, cannot be read, or exceeds the safety limits.</summary>
-    public static AnimationData? TryDecode(string path, int maxDimension)
+    public static AnimationData? TryDecode(string path, int maxDimension, CancellationToken ct = default)
     {
+        if (ct.IsCancellationRequested) return null;
         try
         {
             using var fs = File.OpenRead(path);
@@ -82,7 +83,12 @@ public static class AnimationDecoder
             var buffers = new List<byte[]>(count);
             var frameMeta = new List<SKCodecFrameInfo>(count);
             // Only read metadata for the frames we actually decode (huge GIFs can have thousands of frames).
-            for (int i = 0; i < count; i++) { codec.GetFrameInfo(i, out var fi); frameMeta.Add(fi); }
+            for (int i = 0; i < count; i++)
+            {
+                if (ct.IsCancellationRequested) return null;
+                codec.GetFrameInfo(i, out var fi);
+                frameMeta.Add(fi);
+            }
 
             anim.LoopCount = TotalPlaysFromRepetition(codec.RepetitionCount);
 
@@ -92,6 +98,7 @@ public static class AnimationDecoder
             {
                 for (int i = 0; i < count; i++)
                 {
+                    if (ct.IsCancellationRequested) return null;
                     var meta = frameMeta[i];
                     int prior = meta.RequiredFrame;
                     if (prior >= 0 && prior < buffers.Count)

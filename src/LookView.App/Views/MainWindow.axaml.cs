@@ -66,6 +66,7 @@ public partial class MainWindow : Window
     private string? _cadLayout;
     private List<string> _cadLayouts = new();
     private bool _cadLayoutsQueried;
+    private bool _cadLayoutBusy;
 
     // Delete / rename guards
     private bool _deleting;
@@ -205,6 +206,8 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
+        // 使仍在后台进行的加载/布局查询在完成时失效，避免回调触碰已关闭的窗口
+        _loadGeneration++;
         CancelLoadToken();
         _loadingTimer?.Stop();
         StopAnimation();
@@ -271,19 +274,15 @@ public partial class MainWindow : Window
         try { _loadCts?.Cancel(); } catch { /* ignore */ }
     }
 
-    private async Task LoadFileAsync(string path, bool addToRecent = true, bool preserveView = false)
+    /// <returns>true 表示本次加载已成功提交（或由分块流程接管）；false 表示被取消、被更新的请求取代或失败。</returns>
+    private async Task<bool> LoadFileAsync(string path, bool addToRecent = true, bool preserveView = false)
     {
         int gen = 0;
         try
         {
             path = Path.GetFullPath(path);
             bool sameFile = string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase);
-            if (!sameFile)
-            {
-                _cadLayout = null;
-                _cadLayouts = new List<string>();
-                _cadLayoutsQueried = false;
-            }
+            // 注意：CAD 布局状态只在“新文件加载成功提交”后重置，取消/失败时保留当前图片的布局状态。
             gen = ++_loadGeneration;
             // A newer request supersedes the previous one: cancel its decode / extension-host process.
             var prev = _loadCts;
@@ -313,10 +312,10 @@ public partial class MainWindow : Window
                 // Huge core rasters open through the tiled pipeline (fast overview first, detail tiles on demand).
                 if (TiledImageSource.IsTiledCandidate(path, out _, out _) && await TryLoadTiledAsync(path, gen, addToRecent, preserveView, ct))
                 {
-                    return;
+                    return true;
                 }
-                if (gen != _loadGeneration) return;
-                var layout = _cadLayout;
+                if (gen != _loadGeneration) return false;
+                var layout = sameFile ? _cadLayout : null;
                 result = await Task.Run(() =>
                 {
                     ct.ThrowIfCancellationRequested();
@@ -325,9 +324,15 @@ public partial class MainWindow : Window
             }
 
             ct.ThrowIfCancellationRequested();
-            if (gen != _loadGeneration) return; // a newer request superseded this one
+            if (gen != _loadGeneration) return false; // a newer request superseded this one
             HideLoading();
             _currentPath = path;
+            if (!sameFile)
+            {
+                _cadLayout = null;
+                _cadLayouts = new List<string>();
+                _cadLayoutsQueried = false;
+            }
 
             if (result.Status == LoadStatus.Ok && result.Pixels is not null)
             {
@@ -336,18 +341,21 @@ public partial class MainWindow : Window
                 EnsureNavigator(path);
                 UpdateAfterLoad(path, result, addToRecent);
                 SchedulePreload();
+                return true;
             }
             else if (result.Status == LoadStatus.NeedsExtensionPack)
             {
                 ShowPackNeeded(path, result);
                 EnsureNavigator(path);
                 UpdateAfterMissing();
+                return false;
             }
             else
             {
                 ShowLoadError(path, result);
                 EnsureNavigator(path);
                 UpdateAfterMissing();
+                return false;
             }
         }
         catch (OperationCanceledException)
@@ -357,6 +365,7 @@ public partial class MainWindow : Window
             {
                 HideLoading();
             }
+            return false;
         }
         catch (Exception ex)
         {
@@ -373,6 +382,7 @@ public partial class MainWindow : Window
                 try { EnsureNavigator(path); } catch { /* ignore */ }
                 UpdateAfterMissing();
             }
+            return false;
         }
     }
 
@@ -525,6 +535,12 @@ public partial class MainWindow : Window
             }
 
             HideLoading();
+            if (!string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase))
+            {
+                _cadLayout = null;
+                _cadLayouts = new List<string>();
+                _cadLayoutsQueried = false;
+            }
             _currentPath = path;
             ApplyImage(overview, preserveView);
             // Coordinate space is the native pixel grid so that 100% means 1:1; the overview bitmap is stretched to it.
@@ -1535,50 +1551,71 @@ public partial class MainWindow : Window
     /// <summary>Cycles model space → layout 1 → layout 2 → … → model space for CAD drawings.</summary>
     private async Task CycleCadLayoutAsync()
     {
-        if (_currentPath is null || !_hasImage) return;
+        if (_cadLayoutBusy) return;
+        if (_currentPath is null || !_hasImage || LoadingPanel.IsVisible) return;
         var spec = FormatRegistry.Find(_currentPath);
         if (spec is null || spec.Pack != Packs.Cad)
         {
             ShowToast("只有 CAD 图纸支持切换布局");
             return;
         }
-        var path = _currentPath;
-        if (!_cadLayoutsQueried)
-        {
-            // Query the layout list once per file; afterwards an empty list simply means "model space only".
-            LayoutButton.IsEnabled = false;
-            try { _cadLayouts = await Task.Run(() => _loader.ListCadLayouts(path)); }
-            catch { _cadLayouts = new List<string>(); }
-            finally
-            {
-                _cadLayoutsQueried = true;
-                if (string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase)) UpdateToolbarState();
-                else LayoutButton.IsEnabled = _hasImage;
-            }
-            if (!string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase)) return;
-        }
 
-        string? next;
-        if (_cadLayout is null)
+        _cadLayoutBusy = true;
+        var path = _currentPath;
+        try
         {
-            if (_cadLayouts.Count == 0)
+            if (!_cadLayoutsQueried)
             {
-                ShowToast("这张图纸没有其他布局（仅模型空间）");
-                return;
+                // Query the layout list once per file; afterwards an empty list simply means "model space only".
+                LayoutButton.IsEnabled = false;
+                try { _cadLayouts = await Task.Run(() => _loader.ListCadLayouts(path)); }
+                catch { _cadLayouts = new List<string>(); }
+                finally
+                {
+                    _cadLayoutsQueried = true;
+                    if (string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase)) UpdateToolbarState();
+                    else LayoutButton.IsEnabled = _hasImage;
+                }
+                if (!string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase)) return;
             }
-            next = _cadLayouts[0];
+
+            string? next;
+            if (_cadLayout is null)
+            {
+                if (_cadLayouts.Count == 0)
+                {
+                    ShowToast("这张图纸没有其他布局（仅模型空间）");
+                    return;
+                }
+                next = _cadLayouts[0];
+            }
+            else
+            {
+                int idx = _cadLayouts.FindIndex(x => string.Equals(x, _cadLayout, StringComparison.OrdinalIgnoreCase));
+                next = (idx < 0 || idx + 1 >= _cadLayouts.Count) ? null : _cadLayouts[idx + 1];
+            }
+
+            var previousLayout = _cadLayout;
+            _cadLayout = next;
+            var total = _cadLayouts.Count + 1;
+            var pos = next is null ? 1 : _cadLayouts.FindIndex(x => string.Equals(x, next, StringComparison.OrdinalIgnoreCase)) + 2;
+            UpdateToolbarState();
+            ShowToast(next is null ? $"模型空间（{pos}/{total}）" : $"布局：{next}（{pos}/{total}）");
+            bool loaded = await LoadFileAsync(path, addToRecent: false, preserveView: true);
+            if (!loaded && string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase))
+            {
+                // 用户取消了布局切换：图片仍停留在旧布局，把状态恢复成实际显示的布局
+                _cadLayout = previousLayout;
+                UpdateToolbarState();
+                UpdateStatusRight();
+            }
         }
-        else
+        finally
         {
-            int idx = _cadLayouts.FindIndex(x => string.Equals(x, _cadLayout, StringComparison.OrdinalIgnoreCase));
-            next = (idx < 0 || idx + 1 >= _cadLayouts.Count) ? null : _cadLayouts[idx + 1];
+            _cadLayoutBusy = false;
+            if (!LoadingPanel.IsVisible && string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase))
+                UpdateToolbarState();
         }
-        _cadLayout = next;
-        var total = _cadLayouts.Count + 1;
-        var pos = next is null ? 1 : _cadLayouts.FindIndex(x => string.Equals(x, next, StringComparison.OrdinalIgnoreCase)) + 2;
-        UpdateToolbarState();
-        ShowToast(next is null ? $"模型空间（{pos}/{total}）" : $"布局：{next}（{pos}/{total}）");
-        await LoadFileAsync(path, addToRecent: false, preserveView: true);
     }
 
     // =====================================================================
@@ -1752,7 +1789,10 @@ public partial class MainWindow : Window
 
         var dir = Path.GetDirectoryName(oldPath)!;
         var dest = Path.Combine(dir, newName);
-        if (string.Equals(dest, oldPath, StringComparison.OrdinalIgnoreCase)) return;
+        if (string.Equals(dest, oldPath, StringComparison.Ordinal)) return; // 名称完全没变
+
+        // Windows 文件系统不区分大小写：仅改变大小写时目标“已存在”其实是自己，需要走临时名两步改名
+        bool caseOnlyRename = string.Equals(dest, oldPath, StringComparison.OrdinalIgnoreCase);
 
         if (FileNameRules.ChangesExtension(oldName, newName))
         {
@@ -1763,7 +1803,7 @@ public partial class MainWindow : Window
             if (!string.Equals(oldPath, _currentPath, StringComparison.OrdinalIgnoreCase)) return;
         }
 
-        if (File.Exists(dest))
+        if (!caseOnlyRename && File.Exists(dest))
         {
             await Dialogs.ShowMessageAsync(this, "重命名失败", "目标文件已存在", $"同一文件夹里已经有「{newName}」。请换一个名字再试。", 440, 220);
             return;
@@ -1771,7 +1811,24 @@ public partial class MainWindow : Window
 
         try
         {
-            File.Move(oldPath, dest);
+            if (caseOnlyRename)
+            {
+                string temp = Path.Combine(dir, "~lookview-rename-" + Guid.NewGuid().ToString("N") + ".tmp");
+                File.Move(oldPath, temp);
+                try
+                {
+                    File.Move(temp, dest);
+                }
+                catch
+                {
+                    try { File.Move(temp, oldPath); } catch { /* 尽力恢复原名 */ }
+                    throw;
+                }
+            }
+            else
+            {
+                File.Move(oldPath, dest);
+            }
         }
         catch (Exception ex)
         {
@@ -1851,11 +1908,7 @@ public partial class MainWindow : Window
 
     private void UpdateStatus()
     {
-        if (!_hasImage)
-        {
-            StatusRight.Text = "";
-            return;
-        }
+        // 导航位置与排序模式有关：即便当前停在错误页/缺少扩展包页，也同步刷新序号与总数
         if (_navigator is not null && _navigatorIndex >= 0)
         {
             StatusNav.Text = $"{_navigatorIndex + 1} / {_navigator.Count}";
@@ -1867,10 +1920,16 @@ public partial class MainWindow : Window
             StatusNav.Text = "不在当前列表";
             ToolTip.SetTip(StatusNav, $"当前文件夹：{_navigator.Directory}（共 {_navigator.Count} 张可浏览）");
         }
-        else
+        else if (_hasImage)
         {
             StatusNav.Text = "1 / 1";
             ToolTip.SetTip(StatusNav, _currentPath is not null ? $"当前文件夹：{Path.GetDirectoryName(_currentPath)}" : null);
+        }
+
+        if (!_hasImage)
+        {
+            StatusRight.Text = "";
+            return;
         }
 
         StatusCenter.Text = _currentPath is not null ? Path.GetFileName(_currentPath) : "";
@@ -2102,7 +2161,11 @@ public partial class MainWindow : Window
             mi.Click += (_, _) => action();
             menu.Items.Add(mi);
         }
-        Add($"适应窗口 ({Math.Round(Math.Min(1.0, Math.Min(ViewportHost.Bounds.Width / Math.Max(1, _imgW), ViewportHost.Bounds.Height / Math.Max(1, _imgH))) * 100)}%)  [0]", FitToWindow);
+        bool rotatedFit = (_rotation % 180) != 0;
+        double fitW = rotatedFit ? _imgH : _imgW;
+        double fitH = rotatedFit ? _imgW : _imgH;
+        double fitPct = Math.Min(1.0, Math.Min(ViewportHost.Bounds.Width / Math.Max(1, fitW), ViewportHost.Bounds.Height / Math.Max(1, fitH))) * 100;
+        Add($"适应窗口 ({Math.Round(fitPct)}%)  [0]", FitToWindow);
         menu.Items.Add(new Separator());
         foreach (double p in new[] { 0.25, 0.5, 1.0, 2.0, 4.0, 8.0 })
         {

@@ -5,6 +5,7 @@
     <Project Path="src/LookView.Extensions.Cad/LookView.Extensions.Cad.csproj" />
     <Project Path="src/LookView.Extensions.Raster/LookView.Extensions.Raster.csproj" />
     <Project Path="src/LookView.Imaging/LookView.Imaging.csproj" />
+    <Project Path="src/LookView.Setup/LookView.Setup.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/LookView.Tests/LookView.Tests.csproj" />

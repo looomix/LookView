@@ -65,7 +65,7 @@ public sealed class ImageLoader
             }
             if (AnimationDecoder.IsAnimationCandidate(path))
             {
-                var anim = AnimationDecoder.TryDecode(path, maxDimension);
+                var anim = AnimationDecoder.TryDecode(path, maxDimension, ct);
                 if (ct.IsCancellationRequested) return ImageLoadResult.Fail(LoadFailureKind.Cancelled, "已取消");
                 if (anim is not null && anim.IsAnimated)
                 {

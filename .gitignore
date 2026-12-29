@@ -8,6 +8,8 @@ artifacts/
 TestResults/
 *.log
 # 图标由 tools/IconGen 从 assets/app-icon.svg 生成（build.ps1 自动执行），不入库
+src/LookView.Setup/Assets/app.ico
+src/LookView.Setup/Assets/app.png
 src/LookView.App/Assets/app.ico
 src/LookView.App/Assets/app.png
 # 示例图纸由 tools/CadDemoGen 生成，不入库（仓库保留生成工具）

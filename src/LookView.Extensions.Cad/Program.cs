@@ -20,7 +20,7 @@ internal static class Program
                 case "--theme" when i + 1 < args.Length: theme = args[++i]; break;
                 case "--layout" when i + 1 < args.Length: layout = args[++i]; break;
                 case "--list-layouts": listLayouts = true; break;
-                case "--version": Console.WriteLine("LookView.Ext.Cad 0.3.0 (ACadSharp + SkiaSharp)"); return 0;
+                case "--version": Console.WriteLine("LookView.Ext.Cad 0.3.1 (ACadSharp + SkiaSharp)"); return 0;
             }
         }
         if (string.IsNullOrWhiteSpace(input) || (!listLayouts && string.IsNullOrWhiteSpace(output)))

@@ -165,8 +165,10 @@ public sealed class TiledImageSource : IDisposable
             if (x < 0 || y < 0 || x >= lv.Width || y >= lv.Height) return null;
             var bmp = GetLevelBitmapLocked(levelIndex);
             if (bmp is null) return null;
+            if (x >= bmp.Width || y >= bmp.Height) return null;
             int tw = Math.Min(TileSize, bmp.Width - x);
             int th = Math.Min(TileSize, bmp.Height - y);
+            if (tw <= 0 || th <= 0) return null;
             return CopyRegion(bmp, x, y, tw, th);
         }
     }
@@ -226,6 +228,15 @@ public sealed class TiledImageSource : IDisposable
                 if (full is null) return null;
                 raw = ScaleToBgra(full, rawTargetW, rawTargetH);
                 if (raw is null) return null;
+            }
+            else if (raw.Width != rawTargetW || raw.Height != rawTargetH)
+            {
+                // 编解码器可能接受与请求尺寸略有差异的缩放建议（容差 1/16）；
+                // 统一重采样到该层级的精确尺寸，保证 GetTile / TileGrid 的坐标与位图严格一致。
+                var normalized = ScaleToBgra(raw, rawTargetW, rawTargetH);
+                raw.Dispose();
+                if (normalized is null) return null;
+                raw = normalized;
             }
 
             var oriented = SkiaDecoder.ApplyOrigin(raw, _origin);
