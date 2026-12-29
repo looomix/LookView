@@ -335,7 +335,7 @@ public partial class MainWindow : Window
 
             var options = new FolderPickerOpenOptions
             {
-                Title = "选择 LookView 的安装位置",
+                Title = "选择安装位置（自动创建 LookView 文件夹）",
                 AllowMultiple = false,
                 SuggestedStartLocation = start
             };
@@ -346,9 +346,8 @@ public partial class MainWindow : Window
             if (string.IsNullOrWhiteSpace(path))
                 return;
 
-            string normalized = InstallerEngine.NormalizeDirectory(path);
-            InstallerEngine.ValidateInstallDirectory(normalized, out _);
-            _installDir = normalized;
+            string resolved = InstallerEngine.ResolveInstallDirectory(path);
+            _installDir = resolved;
             DestText.Text = _installDir;
             UpdateDestHint();
             ClearDetail();

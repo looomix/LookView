@@ -138,7 +138,7 @@ public sealed class InstallerEngine
     public static string NormalizeDirectory(string path) =>
         Path.GetFullPath(path.Trim().Trim('"')).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
-    /// <summary>校验安装目录：拒绝系统关键位置与非空的无关联目录。</summary>
+    /// <summary>校验最终安装目录：拒绝系统关键位置与非空的无关联目录。</summary>
     public static void ValidateInstallDirectory(string normalizedDir, out bool isExistingInstall)
     {
         if (string.IsNullOrWhiteSpace(normalizedDir) || normalizedDir.Length <= 3)
@@ -179,6 +179,52 @@ public sealed class InstallerEngine
             if (hasAny)
                 throw new InvalidOperationException("所选文件夹不是空文件夹。请选择空文件夹，或已有的 LookView 安装目录（用于升级覆盖）。");
         }
+    }
+
+    /// <summary>
+    /// 将文件夹选择器中选中的位置解析为最终安装目录：
+    /// - 已存在的 LookView 安装目录、空文件夹或尚不存在的新目录：直接使用；
+    /// - 磁盘根目录或已有内容的普通文件夹：视为父目录，自动使用/创建其下的 LookView 子文件夹；
+    /// - 系统目录与名为 LookView 的非空无关文件夹：拒绝并给出明确提示。
+    /// </summary>
+    public static string ResolveInstallDirectory(string selectedPath)
+    {
+        if (string.IsNullOrWhiteSpace(selectedPath))
+            throw new InvalidOperationException("安装位置无效，请选择一个普通文件夹。");
+
+        string normalized = NormalizeDirectory(selectedPath);
+        if (normalized.Length == 2 && char.IsLetter(normalized[0]) && normalized[1] == ':')
+            normalized += Path.DirectorySeparatorChar;
+
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (!string.IsNullOrEmpty(windows) &&
+            (string.Equals(normalized, windows, StringComparison.OrdinalIgnoreCase) ||
+             normalized.StartsWith(windows + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("不能安装到系统目录，请选择其他位置。");
+
+        bool isExistingInstall = File.Exists(Path.Combine(normalized, AppExeName));
+        if (!isExistingInstall && Directory.Exists(normalized))
+        {
+            bool hasAny;
+            try
+            {
+                hasAny = Directory.EnumerateFileSystemEntries(normalized).Any();
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException($"无法访问所选文件夹：{ex.Message}");
+            }
+
+            if (hasAny)
+            {
+                if (string.Equals(Path.GetFileName(normalized), "LookView", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("所选 LookView 文件夹不是空文件夹，也不是有效的 LookView 安装目录。");
+                normalized = Path.Combine(normalized, "LookView");
+            }
+        }
+
+        ValidateInstallDirectory(normalized, out _);
+        return normalized;
     }
 
     public async Task InstallAsync(string installDir, bool desktopShortcut, bool associateImages, IProgress<InstallProgress>? progress, CancellationToken ct)

@@ -132,6 +132,48 @@ public class InstallerTests
     }
 
     [Fact]
+    public void ResolveInstallDirectory_CreatesLookViewSubfolderForRootOrNonEmptyParent()
+    {
+        string? driveRoot = Path.GetPathRoot(Path.GetTempPath());
+        Assert.NotNull(driveRoot);
+        string fromRoot = InstallerEngine.ResolveInstallDirectory(driveRoot!);
+        Assert.Equal(InstallerEngine.NormalizeDirectory(Path.Combine(driveRoot!, "LookView")), fromRoot);
+
+        string temp = Path.Combine(Path.GetTempPath(), "lv-resolve-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // 普通父文件夹：自动解析为其下的 LookView 子文件夹，且不污染父目录
+            string parent = Path.Combine(temp, "parent");
+            Directory.CreateDirectory(parent);
+            File.WriteAllText(Path.Combine(parent, "notes.txt"), "keep");
+            string resolvedParent = InstallerEngine.ResolveInstallDirectory(parent);
+            Assert.Equal(Path.Combine(parent, "LookView"), resolvedParent);
+            Assert.False(Directory.Exists(resolvedParent));
+
+            // 空文件夹：直接使用
+            string empty = Path.Combine(temp, "empty");
+            Directory.CreateDirectory(empty);
+            Assert.Equal(empty, InstallerEngine.ResolveInstallDirectory(empty));
+
+            // 已有 LookView 安装目录：直接用于覆盖升级
+            string existing = Path.Combine(temp, "existing");
+            Directory.CreateDirectory(existing);
+            File.WriteAllBytes(Path.Combine(existing, "LookView.exe"), new byte[] { 1 });
+            Assert.Equal(existing, InstallerEngine.ResolveInstallDirectory(existing));
+
+            // 名为 LookView 但内容无关的非空文件夹：拒绝，避免误覆盖
+            string weird = Path.Combine(temp, "weird", "LookView");
+            Directory.CreateDirectory(weird);
+            File.WriteAllText(Path.Combine(weird, "notes.txt"), "keep");
+            Assert.Throws<InvalidOperationException>(() => InstallerEngine.ResolveInstallDirectory(weird));
+        }
+        finally
+        {
+            try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch { /* ignore */ }
+        }
+    }
+
+    [Fact]
     public void NormalizeDirectory_TrimsQuotesTrailingSeparatorsAndResolvesDotSegments()
     {
         string temp = Path.GetTempPath();
