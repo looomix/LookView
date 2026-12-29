@@ -10,14 +10,18 @@ namespace LookView.Imaging;
 public static class ExternalToolDecoder
 {
     public static bool TryDecode(string exePath, string inputPath, string pack, int maxDimension,
-        out DecodedPixels? pixels, out string? error, string? cadLayout = null, string? theme = null)
+        string? cadLayout, string? theme, CancellationToken ct,
+        out DecodedPixels? pixels, out string? error, out LoadFailureKind kind)
     {
         pixels = null;
         error = null;
+        kind = LoadFailureKind.None;
         var tmpDir = Path.Combine(Path.GetTempPath(), "LookView");
         var tmpPng = Path.Combine(tmpDir, "ext_" + Guid.NewGuid().ToString("N") + ".png");
+        Process? proc = null;
         try
         {
+            if (ct.IsCancellationRequested) { error = "已取消"; kind = LoadFailureKind.Cancelled; return false; }
             Directory.CreateDirectory(tmpDir);
             var psi = new ProcessStartInfo
             {
@@ -47,61 +51,98 @@ public static class ExternalToolDecoder
                 }
             }
 
-            using var proc = Process.Start(psi);
+            proc = Process.Start(psi);
             if (proc is null)
             {
                 error = "无法启动扩展包进程";
+                kind = LoadFailureKind.ExtensionHost;
                 return false;
             }
 
             var stdoutTask = proc.StandardOutput.ReadToEndAsync();
             var stderrTask = proc.StandardError.ReadToEndAsync();
-            if (!proc.WaitForExit(pack == Packs.Cad ? 120_000 : 90_000))
+            int timeoutMs = pack == Packs.Cad ? 120_000 : 90_000;
+            var sw = Stopwatch.StartNew();
+            while (true)
             {
-                try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
-                error = "扩展包处理超时";
-                return false;
+                if (proc.WaitForExit(100)) break;
+                if (ct.IsCancellationRequested)
+                {
+                    TryKill(proc);
+                    error = "已取消";
+                    kind = LoadFailureKind.Cancelled;
+                    Log.Info($"扩展包 {pack} 处理已取消: {Path.GetFileName(inputPath)}");
+                    return false;
+                }
+                if (sw.ElapsedMilliseconds > timeoutMs)
+                {
+                    TryKill(proc);
+                    error = $"扩展包处理超时（超过 {timeoutMs / 1000} 秒）";
+                    kind = LoadFailureKind.Timeout;
+                    Log.Warn($"扩展包 {pack} 超时: {Path.GetFileName(inputPath)}");
+                    return false;
+                }
             }
-            Task.WaitAll(stdoutTask, stderrTask);
-            var stdout = stdoutTask.Result;
-            var stderr = stderrTask.Result;
+            try { Task.WaitAll(stdoutTask, stderrTask); } catch { /* streams closed: ignore */ }
+            var stdout = stdoutTask.IsCompletedSuccessfully ? stdoutTask.Result : "";
+            var stderr = stderrTask.IsCompletedSuccessfully ? stderrTask.Result : "";
             if (proc.ExitCode != 0)
             {
                 error = $"扩展包返回错误（{proc.ExitCode}）：{FirstLine(stderr, stdout)}";
+                kind = LoadFailureKind.ExtensionHost;
                 Log.Warn($"扩展包 {pack} 解码失败: {error}");
                 return false;
             }
             if (!File.Exists(tmpPng))
             {
                 error = "扩展包没有生成图像输出";
+                kind = LoadFailureKind.ExtensionHost;
                 return false;
             }
-            if (!SkiaDecoder.TryDecodeFile(tmpPng, maxDimension, out pixels, out error))
+            if (!SkiaDecoder.TryDecodeFile(tmpPng, maxDimension, out pixels, out error, out kind))
             {
                 return false;
             }
             pixels = new DecodedPixels(pixels!.Bgra, pixels.Width, pixels.Height, pack == Packs.Cad ? "CadHost" : "RasterHost");
+            kind = LoadFailureKind.None;
             Log.Info($"扩展包 {pack} 输出: {pixels.Width}x{pixels.Height} {FirstLine(stdout, "")}");
             return true;
+        }
+        catch (OperationCanceledException)
+        {
+            TryKill(proc);
+            error = "已取消";
+            kind = LoadFailureKind.Cancelled;
+            return false;
         }
         catch (Exception ex)
         {
             error = ex.Message;
+            kind = LoadFailureKind.ExtensionHost;
             Log.Warn($"扩展包调用异常: {ex.Message}");
             return false;
         }
         finally
         {
+            try { proc?.Dispose(); } catch { /* ignore */ }
             try { if (File.Exists(tmpPng)) File.Delete(tmpPng); } catch { /* ignore */ }
         }
     }
 
+    private static void TryKill(Process? proc)
+    {
+        if (proc is null) return;
+        try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
+    }
+
     /// <summary>Asks the CAD extension host for its paper-space layout names (model space is implicit).</summary>
-    public static List<string> ListCadLayouts(string exePath, string inputPath)
+    public static List<string> ListCadLayouts(string exePath, string inputPath, CancellationToken ct = default)
     {
         var result = new List<string>();
+        Process? proc = null;
         try
         {
+            if (ct.IsCancellationRequested) return result;
             var psi = new ProcessStartInfo
             {
                 FileName = exePath,
@@ -114,16 +155,21 @@ public static class ExternalToolDecoder
             psi.ArgumentList.Add("--list-layouts");
             psi.ArgumentList.Add("--input");
             psi.ArgumentList.Add(inputPath);
-            using var proc = Process.Start(psi);
+            proc = Process.Start(psi);
             if (proc is null) return result;
             var stdoutTask = proc.StandardOutput.ReadToEndAsync();
             var stderrTask = proc.StandardError.ReadToEndAsync();
-            if (!proc.WaitForExit(15_000))
+            var sw = Stopwatch.StartNew();
+            while (true)
             {
-                try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
-                return result;
+                if (proc.WaitForExit(100)) break;
+                if (ct.IsCancellationRequested || sw.ElapsedMilliseconds > 15_000)
+                {
+                    TryKill(proc);
+                    return result;
+                }
             }
-            Task.WaitAll(stdoutTask, stderrTask);
+            try { Task.WaitAll(stdoutTask, stderrTask); } catch { return result; }
             if (proc.ExitCode != 0) return result;
             using var doc = System.Text.Json.JsonDocument.Parse(stdoutTask.Result);
             if (doc.RootElement.TryGetProperty("layouts", out var arr) && arr.ValueKind == System.Text.Json.JsonValueKind.Array)
@@ -138,6 +184,10 @@ public static class ExternalToolDecoder
         catch (Exception ex)
         {
             Log.Warn("读取 CAD 布局列表失败: " + ex.Message);
+        }
+        finally
+        {
+            try { proc?.Dispose(); } catch { /* ignore */ }
         }
         return result;
     }

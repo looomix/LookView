@@ -43,6 +43,17 @@ public sealed class FileNavigator
         return new FileNavigator(directory, files);
     }
 
+    /// <summary>Builds an ad-hoc list from explicitly opened files (e.g. multi-select open or multi-file drop).</summary>
+    public static FileNavigator FromFiles(string directory, IEnumerable<string> files, SortMode sortMode)
+    {
+        var list = files
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        Sort(list, sortMode);
+        return new FileNavigator(directory, list);
+    }
+
     public static void Sort(List<string> files, SortMode sortMode)
     {
         switch (sortMode)

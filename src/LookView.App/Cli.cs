@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Text;
 using LookView.Core;
 using LookView.Imaging;
 
@@ -6,82 +8,154 @@ namespace LookView.App;
 /// <summary>Headless commands for smoke testing the decoding pipeline without showing a window.</summary>
 internal static class Cli
 {
+    private const int AttachParentProcess = -1;
+    private static readonly StringBuilder Transcript = new();
+    private static string? _transcriptPath;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AttachConsole(int dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AllocConsole();
+
+    /// <summary>
+    /// LookView is a WinExe (no console of its own). Attach to the parent terminal so --help / --render output is visible;
+    /// when started without a terminal and without redirected output, allocate a console window for it.
+    /// </summary>
+    public static void AttachParentConsole()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try
+        {
+            if (AttachConsole(AttachParentProcess))
+            {
+                try { Console.OutputEncoding = Encoding.UTF8; } catch { /* redirected handle */ }
+                return;
+            }
+            if (!Console.IsOutputRedirected && AllocConsole())
+            {
+                try { Console.OutputEncoding = Encoding.UTF8; } catch { /* ignore */ }
+            }
+        }
+        catch
+        {
+            // No console available: output still goes to the transcript file.
+        }
+    }
+
+    private static void Out(string text)
+    {
+        Transcript.AppendLine(text);
+        try { Console.WriteLine(text); } catch { /* ignore */ }
+    }
+
+    private static void Err(string text)
+    {
+        Transcript.AppendLine(text);
+        try { Console.Error.WriteLine(text); } catch { /* ignore */ }
+    }
+
+    /// <summary>Keeps a copy of the last CLI run in %TEMP%\LookView\last-render.log so results are inspectable even without a console.</summary>
+    private static void FlushTranscript()
+    {
+        try
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "LookView");
+            Directory.CreateDirectory(dir);
+            _transcriptPath = Path.Combine(dir, "last-render.log");
+            File.WriteAllText(_transcriptPath, Transcript.ToString(), new UTF8Encoding(false));
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
     public static void PrintHelp()
     {
-        Console.WriteLine("LookView " + AppInfo.Version);
-        Console.WriteLine("用法：");
-        Console.WriteLine("  LookView.exe [图片或图纸路径]        启动图形界面并打开文件");
-        Console.WriteLine("  LookView.exe --render <input> <output.bmp> [maxDim] [--bg #RRGGBB] [--layout <CAD 布局名>]");
-        Console.WriteLine("                                        无界面渲染为 32 位 BMP（用于测试/批处理/扩展包验证）");
-        Console.WriteLine("  LookView.exe --help                 显示此帮助");
+        Out("LookView " + AppInfo.Version + "（" + AppInfo.DisplayName + "）");
+        Out("用法：");
+        Out("  LookView.exe [图片或图纸路径 | 文件夹路径]        启动图形界面并打开文件或文件夹");
+        Out("  LookView.exe --render <input> <output.bmp> [maxDim] [--bg #RRGGBB] [--layout <CAD 布局名>]");
+        Out("                                                  无界面渲染为 32 位 BMP（用于测试/批处理/扩展包验证）");
+        Out("  LookView.exe --help                             显示此帮助");
+        Out("输出同时写入 " + Path.Combine(Path.GetTempPath(), "LookView", "last-render.log"));
+        FlushTranscript();
     }
 
     public static int RunRender(string[] args)
     {
-        try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { /* no console attached */ }
-        if (args.Length < 3)
-        {
-            Console.Error.WriteLine("用法: LookView --render <input> <output.bmp> [maxDim] [--bg #RRGGBB]");
-            return 64;
-        }
-
-        var input = Path.GetFullPath(args[1]);
-        var output = Path.GetFullPath(args[2]);
-        int maxDim = ImageLoader.DefaultMaxDimension;
-        string? bgHex = null;
-        string? cadLayout = null;
-        for (int i = 3; i < args.Length; i++)
-        {
-            if (args[i] == "--bg" && i + 1 < args.Length)
-            {
-                bgHex = args[++i];
-            }
-            else if (args[i] == "--layout" && i + 1 < args.Length)
-            {
-                cadLayout = args[++i];
-            }
-            else if (int.TryParse(args[i], out var v) && v >= 64)
-            {
-                maxDim = v;
-            }
-        }
-
-        if (!File.Exists(input))
-        {
-            Console.Error.WriteLine("文件不存在: " + input);
-            return 66;
-        }
-
+        try { Console.OutputEncoding = Encoding.UTF8; } catch { /* no console attached */ }
         try
         {
-            var paths = AppPaths.Create();
-            paths.EnsureDataDirectories();
-            Log.Attach(paths);
-            var loader = new ImageLoader(paths);
-            var result = loader.Load(input, maxDim, cadLayout);
-            if (result.Status != LoadStatus.Ok || result.Pixels is null)
+            if (args.Length < 3)
             {
-                Console.Error.WriteLine($"渲染失败 [{result.Status}]: {result.Error ?? "未知错误"}" +
-                                        (result.RequiredPack is null ? "" : $" (需要扩展包 {result.RequiredPack})"));
-                return 3;
+                Err("用法: LookView --render <input> <output.bmp> [maxDim] [--bg #RRGGBB] [--layout <CAD 布局名>]");
+                return 64;
             }
 
-            var px = result.Pixels;
-            if (bgHex is not null && TryParseColor(bgHex, out var r, out var g, out var b))
+            var input = Path.GetFullPath(args[1]);
+            var output = Path.GetFullPath(args[2]);
+            int maxDim = ImageLoader.DefaultMaxDimension;
+            string? bgHex = null;
+            string? cadLayout = null;
+            for (int i = 3; i < args.Length; i++)
             {
-                OverBackground(px, r, g, b);
+                if (args[i] == "--bg" && i + 1 < args.Length)
+                {
+                    bgHex = args[++i];
+                }
+                else if (args[i] == "--layout" && i + 1 < args.Length)
+                {
+                    cadLayout = args[++i];
+                }
+                else if (int.TryParse(args[i], out var v) && v >= 64)
+                {
+                    maxDim = v;
+                }
             }
 
-            var dir = Path.GetDirectoryName(output);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            WriteBmp(output, px);
-            Console.WriteLine($"OK {px.Width}x{px.Height} decoder={result.Decoder ?? "?"} format={result.FormatName ?? "?"} bytes={new FileInfo(output).Length}");
-            return 0;
+            if (!File.Exists(input))
+            {
+                Err("文件不存在: " + input);
+                return 66;
+            }
+
+            try
+            {
+                var paths = AppPaths.Create();
+                paths.EnsureDataDirectories();
+                Log.Attach(paths);
+                var loader = new ImageLoader(paths);
+                var result = loader.Load(input, maxDim, cadLayout);
+                if (result.Status != LoadStatus.Ok || result.Pixels is null)
+                {
+                    Err($"渲染失败 [{result.Status}/{result.FailureKind}]: {result.Error ?? "未知错误"}" +
+                        (result.RequiredPack is null ? "" : $" (需要扩展包 {result.RequiredPack})"));
+                    return 3;
+                }
+
+                var px = result.Pixels;
+                if (bgHex is not null && TryParseColor(bgHex, out var r, out var g, out var b))
+                {
+                    OverBackground(px, r, g, b);
+                }
+
+                var dir = Path.GetDirectoryName(output);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                WriteBmp(output, px);
+                Out($"OK {px.Width}x{px.Height} decoder={result.Decoder ?? "?"} format={result.FormatName ?? "?"} bytes={new FileInfo(output).Length}");
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Err("渲染异常: " + ex);
+                return 1;
+            }
         }
-        catch (Exception ex)
+        finally
         {
-            Console.Error.WriteLine("渲染异常: " + ex);
-            return 1;
+            FlushTranscript();
         }
     }
 

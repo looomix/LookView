@@ -3,26 +3,32 @@ using System.Text;
 
 namespace LookView.App.Services;
 
-/// <summary>Ensures only one LookView process runs; new invocations forward the file path to the running window.</summary>
+/// <summary>Ensures only one LookView process runs; new invocations forward file/folder paths (or a plain "activate") to the running window.</summary>
 internal sealed class SingleInstance : IDisposable
 {
     private const string MutexName = @"Local\LookView.SingleInstance.v1";
     private const string PipeName = "LookView.SingleInstance.Pipe.v1";
+    private const string ActivateCommand = "--activate";
+    private const int ConnectAttempts = 4;
 
     private Mutex? _mutex;
     private readonly CancellationTokenSource _cts = new();
     private readonly Action<string>? _onOpen;
+    private readonly Action? _onActivate;
 
     public bool IsPrimary { get; }
+    /// <summary>For a secondary instance: true when the request was actually delivered to the primary instance.</summary>
+    public bool Forwarded { get; private set; }
 
-    private SingleInstance(bool primary, Mutex? mutex, Action<string>? onOpen)
+    private SingleInstance(bool primary, Mutex? mutex, Action<string>? onOpen, Action? onActivate)
     {
         IsPrimary = primary;
         _mutex = mutex;
         _onOpen = onOpen;
+        _onActivate = onActivate;
     }
 
-    public static SingleInstance Acquire(string[] args, Action<string> onOpen)
+    public static SingleInstance Acquire(string[] args, Action<string> onOpen, Action? onActivate = null)
     {
         Mutex mutex;
         bool created;
@@ -33,26 +39,32 @@ internal sealed class SingleInstance : IDisposable
         catch
         {
             // If the mutex cannot be created, continue as a normal single process.
-            return new SingleInstance(true, null, onOpen);
+            return new SingleInstance(true, null, onOpen, onActivate);
         }
 
-        var instance = new SingleInstance(created, created ? mutex : null, onOpen);
+        var instance = new SingleInstance(created, created ? mutex : null, onOpen, onActivate);
         if (!created)
         {
-            try
+            var paths = args.Where(IsPathArgument).Select(a => Path.GetFullPath(a)).ToList();
+            bool sent = false;
+            for (int attempt = 0; attempt < ConnectAttempts && !sent; attempt++)
             {
-                using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
-                client.Connect(1200);
-                using var writer = new StreamWriter(client, Encoding.UTF8) { AutoFlush = true };
-                foreach (var a in args.Where(IsFileArgument))
+                try
                 {
-                    writer.WriteLine(Path.GetFullPath(a));
+                    using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
+                    // The primary instance may still be starting up: retry a few times with a short timeout.
+                    client.Connect(attempt == 0 ? 700 : 500);
+                    using var writer = new StreamWriter(client, Encoding.UTF8) { AutoFlush = true };
+                    foreach (var p in paths) writer.WriteLine(p);
+                    if (paths.Count == 0) writer.WriteLine(ActivateCommand);
+                    sent = true;
+                }
+                catch
+                {
+                    if (attempt < ConnectAttempts - 1) { try { Thread.Sleep(250); } catch { /* ignore */ } }
                 }
             }
-            catch
-            {
-                // Primary may be starting up; nothing else to do.
-            }
+            instance.Forwarded = sent;
             mutex.Dispose();
             return instance;
         }
@@ -61,10 +73,10 @@ internal sealed class SingleInstance : IDisposable
         return instance;
     }
 
-    private static bool IsFileArgument(string a)
+    private static bool IsPathArgument(string a)
     {
         if (string.IsNullOrWhiteSpace(a) || a.StartsWith("--")) return false;
-        try { return File.Exists(a); } catch { return false; }
+        try { return File.Exists(a) || Directory.Exists(a); } catch { return false; }
     }
 
     private void StartServer()
@@ -80,12 +92,20 @@ internal sealed class SingleInstance : IDisposable
                     await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
                     using var reader = new StreamReader(server, Encoding.UTF8);
                     string? line;
-                    while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) is not null)
+                    while ((line = await reader.ReadLineAsync(ct).ConfigureAwait(false)) is not null)
                     {
-                        if (!string.IsNullOrWhiteSpace(line) && File.Exists(line))
+                        if (string.IsNullOrWhiteSpace(line)) continue;
+                        if (line == ActivateCommand)
                         {
-                            _onOpen?.Invoke(line);
+                            _onActivate?.Invoke();
+                            continue;
                         }
+                        try
+                        {
+                            var full = Path.GetFullPath(line);
+                            if (File.Exists(full) || Directory.Exists(full)) _onOpen?.Invoke(full);
+                        }
+                        catch { /* ignore malformed line */ }
                     }
                 }
                 catch (OperationCanceledException)

@@ -6,53 +6,77 @@ namespace LookView.Imaging;
 public sealed class ImageLoader
 {
     public const int DefaultMaxDimension = 12000;
+    /// <summary>Neighbour preloading is limited to small static images decoded at this size.</summary>
+    public const int PreloadMaxDimension = 4096;
+    public const long PreloadMaxPixels = 12_000_000;
 
     private readonly AppPaths _paths;
 
     public ImageLoader(AppPaths paths) => _paths = paths;
 
     /// <summary>Returns paper-space layout names for a CAD file, or an empty list when unavailable.</summary>
-    public List<string> ListCadLayouts(string path)
+    public List<string> ListCadLayouts(string path, CancellationToken ct = default)
     {
         var spec = FormatRegistry.Find(path);
         if (spec is null || spec.Pack != Packs.Cad) return new List<string>();
         var host = _paths.FindExtensionHost(spec.Pack);
         if (host is null) return new List<string>();
-        return ExternalToolDecoder.ListCadLayouts(host, path);
+        return ExternalToolDecoder.ListCadLayouts(host, path, ct);
     }
 
-    public ImageLoadResult Load(string path, int maxDimension = DefaultMaxDimension, string? cadLayout = null, string? theme = null)
+    /// <summary>
+    /// Cheap policy check for the neighbour preloader: only plainly static, reasonably small core images are cached.
+    /// Large images (tiled pipeline) and animated GIF/WebP are excluded so one preload can never cost hundreds of MB.
+    /// </summary>
+    public static bool CanPreloadNeighbor(string path)
     {
+        var spec = FormatRegistry.Find(path);
+        if (spec is null || spec.Pack != Packs.Core) return false;
+        if (AnimationDecoder.IsAnimationCandidate(path)) return false;
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        if (ext is ".svg" or ".ico") return false;
+        if (!SkiaDecoder.TryProbeSize(path, out int w, out int h)) return false;
+        if (Math.Max(w, h) > PreloadMaxDimension) return false;
+        if ((long)w * h > PreloadMaxPixels) return false;
+        return true;
+    }
+
+    public ImageLoadResult Load(string path, int maxDimension = DefaultMaxDimension, string? cadLayout = null, string? theme = null, CancellationToken ct = default)
+    {
+        if (ct.IsCancellationRequested) return ImageLoadResult.Fail(LoadFailureKind.Cancelled, "已取消");
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            return ImageLoadResult.Fail("文件不存在或无法访问");
+            return ImageLoadResult.Fail(LoadFailureKind.NotFound, "文件不存在或无法访问");
         }
 
         var spec = FormatRegistry.Find(path);
         if (spec is null)
         {
-            return new ImageLoadResult
-            {
-                Status = LoadStatus.Unsupported,
-                Error = $"暂不支持该格式：{Path.GetExtension(path)}",
-            };
+            return new ImageLoadResult { Status = LoadStatus.Unsupported, FailureKind = LoadFailureKind.Unsupported, Error = $"暂不支持该格式：{Path.GetExtension(path)}" };
         }
 
         if (spec.Pack == Packs.Core)
         {
+            // Refuse decompression bombs / gigantic images before any full decode.
+            if (SkiaDecoder.TryProbeSize(path, out int pw, out int ph) && (long)pw * ph > SkiaDecoder.MaxDecodePixels)
+            {
+                return ImageLoadResult.Fail(LoadFailureKind.TooLarge,
+                    $"图片尺寸过大（{pw} × {ph}，约 {(long)pw * ph / 1_000_000.0:0} 百万像素），超过安全上限 {SkiaDecoder.MaxDecodePixels / 1_000_000} 百万像素");
+            }
             if (AnimationDecoder.IsAnimationCandidate(path))
             {
                 var anim = AnimationDecoder.TryDecode(path, maxDimension);
+                if (ct.IsCancellationRequested) return ImageLoadResult.Fail(LoadFailureKind.Cancelled, "已取消");
                 if (anim is not null && anim.IsAnimated)
                 {
                     return ImageLoadResult.Ok(anim.Frames[0], spec.DisplayName, anim);
                 }
             }
-            if (SkiaDecoder.TryDecodeFile(path, maxDimension, out var pixels, out var error) && pixels is not null)
+            if (SkiaDecoder.TryDecodeFile(path, maxDimension, out var pixels, out var error, out var kind) && pixels is not null)
             {
                 return ImageLoadResult.Ok(pixels, spec.DisplayName);
             }
-            return ImageLoadResult.Fail(error ?? "解码失败");
+            return ImageLoadResult.Fail(kind == LoadFailureKind.None ? LoadFailureKind.Corrupted : kind, error ?? "解码失败");
         }
 
         var host = _paths.FindExtensionHost(spec.Pack);
@@ -61,17 +85,19 @@ public sealed class ImageLoader
             return new ImageLoadResult
             {
                 Status = LoadStatus.NeedsExtensionPack,
+                FailureKind = LoadFailureKind.NeedsExtensionPack,
                 RequiredPack = spec.Pack,
                 FormatName = spec.DisplayName,
                 Error = $"打开 {spec.DisplayName} 需要安装「{Packs.DisplayName(spec.Pack)}」",
             };
         }
 
-        if (ExternalToolDecoder.TryDecode(host, path, spec.Pack, maxDimension, out var extPixels, out var extError, cadLayout, theme) && extPixels is not null)
+        if (ExternalToolDecoder.TryDecode(host, path, spec.Pack, maxDimension, cadLayout, theme, ct,
+                out var extPixels, out var extError, out var extKind) && extPixels is not null)
         {
             return ImageLoadResult.Ok(extPixels, spec.DisplayName);
         }
 
-        return ImageLoadResult.Fail(extError ?? "扩展包解码失败");
+        return ImageLoadResult.Fail(extKind == LoadFailureKind.None ? LoadFailureKind.DecoderFailed : extKind, extError ?? "扩展包解码失败");
     }
 }

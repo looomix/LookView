@@ -8,7 +8,7 @@ public sealed class AnimationData
 {
     public List<DecodedPixels> Frames { get; } = new();
     public List<int> DelaysMs { get; } = new();
-    /// <summary>0 = loop forever.</summary>
+    /// <summary>Total number of plays: 0 = loop forever, N = play exactly N times (including the first pass).</summary>
     public int LoopCount { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
@@ -27,6 +27,13 @@ public static class AnimationDecoder
         var ext = Path.GetExtension(path).ToLowerInvariant();
         return ext is ".gif" or ".webp";
     }
+
+    /// <summary>
+    /// Converts Skia's "repetition count" (extra repeats after the first play; -1 = forever) into a total play count.
+    /// Example: repetition 0 → 1 play, repetition 1 → 2 plays, -1 → 0 (infinite).
+    /// </summary>
+    public static int TotalPlaysFromRepetition(long repetitionCount)
+        => repetitionCount < 0 ? 0 : (int)Math.Min(repetitionCount + 1, int.MaxValue);
 
     /// <summary>Quickly reports whether the file holds more than one frame (cheap header-only probe).</summary>
     public static bool HasMultipleFrames(string path)
@@ -74,10 +81,10 @@ public static class AnimationDecoder
             var anim = new AnimationData { Width = w, Height = h, Truncated = truncated };
             var buffers = new List<byte[]>(count);
             var frameMeta = new List<SKCodecFrameInfo>(count);
-            for (int i = 0; i < frameCount; i++) { codec.GetFrameInfo(i, out var fi); frameMeta.Add(fi); }
+            // Only read metadata for the frames we actually decode (huge GIFs can have thousands of frames).
+            for (int i = 0; i < count; i++) { codec.GetFrameInfo(i, out var fi); frameMeta.Add(fi); }
 
-            long rep = codec.RepetitionCount;
-            anim.LoopCount = rep < 0 ? 0 : (int)Math.Min(rep, int.MaxValue);
+            anim.LoopCount = TotalPlaysFromRepetition(codec.RepetitionCount);
 
             var work = new byte[frameBytes];
             var handle = GCHandle.Alloc(work, GCHandleType.Pinned);

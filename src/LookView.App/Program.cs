@@ -13,11 +13,10 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args.Length > 0 && args[0] == "--render")
-            return Cli.RunRender(args);
-
-        if (args.Length > 0 && (args[0] == "--help" || args[0] == "-h"))
+        if (args.Length > 0 && args[0] is "--render" or "--help" or "-h")
         {
+            Cli.AttachParentConsole();
+            if (args[0] == "--render") return Cli.RunRender(args);
             Cli.PrintHelp();
             return 0;
         }
@@ -28,13 +27,33 @@ internal static class Program
         Log.Attach(paths);
         Log.Info($"LookView 启动：base={paths.BaseDir} portable={paths.IsPortable} version={AppInfo.Version}");
 
-        using var instance = SingleInstance.Acquire(args, path =>
+        // Last-resort crash guards: log everything instead of dying silently.
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            Log.Error("未处理的异常", e.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, e) =>
         {
-            Dispatcher.UIThread.Post(() => App.NotifyExternalOpen(path));
-        });
+            Log.Warn("后台任务异常: " + e.Exception.GetBaseException().Message);
+            e.SetObserved();
+        };
+
+        using var instance = SingleInstance.Acquire(args,
+            path => Dispatcher.UIThread.Post(() => App.NotifyExternalOpen(path)),
+            () => Dispatcher.UIThread.Post(() => App.NotifyExternalActivate()));
         if (!instance.IsPrimary)
         {
-            Log.Info("已有实例在运行，已转发打开请求");
+            if (instance.Forwarded)
+            {
+                Log.Info("已有实例在运行，已转发打开请求");
+            }
+            else
+            {
+                Log.Warn("已有实例在运行，但无法连接到它的窗口");
+                try
+                {
+                    MessageBoxW(IntPtr.Zero, "LookView 已经在运行，但暂时无法连接它的窗口。\n请稍等片刻后再试一次。", "LookView", 0x40);
+                }
+                catch { /* ignore */ }
+            }
             return 0;
         }
 

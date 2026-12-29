@@ -1,5 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using LookView.App.Services;
@@ -20,18 +22,9 @@ internal static class IntegrationDialog
     {
         var svc = new ShellIntegration();
 
-        var box = new Window
-        {
-            Title = "文件关联与右键菜单",
-            Width = 600,
-            Height = 520,
-            CanResize = false,
-            ShowInTaskbar = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = Bg,
-        };
+        var box = Dialogs.CreateChromeWindow("文件关联与右键菜单", 640, 600, out var content);
 
-        var panel = new StackPanel { Margin = new Thickness(26, 22, 26, 20) };
+        var panel = new StackPanel { Margin = new Thickness(26, 18, 26, 18) };
         panel.Children.Add(new TextBlock { Text = "文件关联与右键菜单", Foreground = Fg, FontSize = 17, FontWeight = FontWeight.SemiBold });
         panel.Children.Add(new TextBlock
         {
@@ -72,26 +65,34 @@ internal static class IntegrationDialog
 
         foreach (var cb in new[] { cbImages, cbRaster, cbCad, cbMenu }) panel.Children.Add(cb);
 
-        panel.Children.Add(new TextBlock
+        var guide = new TextBlock
         {
-            Text = "说明：Windows 10/11 不允许程序静默抢占默认打开方式。登记后 LookView 会出现在「打开方式」列表里；" +
-                   "若想设为默认，请右键任意图片 → 打开方式 → 选择其他应用 → LookView → 始终使用。",
             Foreground = Muted, FontSize = 11.5, LineHeight = 19, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap,
-        });
+            Text = "说明：Windows 10/11 不允许程序静默抢占默认打开方式。登记后 LookView 会出现在「打开方式」列表里；" +
+                   "若想设为默认，请右键任意图片 → 打开方式 → 选择其他应用 → LookView → 始终使用，或点下方「打开「默认应用」设置」在系统设置里指定。",
+        };
+        panel.Children.Add(guide);
 
-        var status = new TextBlock { Foreground = Ok, FontSize = 12, Margin = new Thickness(0, 12, 0, 0), TextWrapping = TextWrapping.Wrap, MinHeight = 34 };
+        var status = new TextBlock { Foreground = Ok, FontSize = 12, Margin = new Thickness(0, 12, 0, 0), TextWrapping = TextWrapping.Wrap, MinHeight = 52 };
         panel.Children.Add(status);
 
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0), Spacing = 8 };
+
+        var defaultBtn = new Button { Content = "打开「默认应用」设置", Classes = { "secondary" }, Padding = new Thickness(12, 7), FontSize = 12.5 };
+        ToolTip.SetTip(defaultBtn, "打开 Windows 设置 → 应用 → 默认应用，可为图片 / DWG / DXF 选择 LookView 作为默认程序");
+        defaultBtn.Click += (_, _) => SystemActions.OpenDefaultAppsSettings();
 
         var removeBtn = new Button { Content = "全部移除", Classes = { "secondary" } };
-        var closeBtn = new Button { Content = "关闭", Classes = { "secondary" }, Margin = new Thickness(8, 0, 0, 0), IsCancel = true };
-        var applyBtn = new Button { Content = "应用", Classes = { "primary" }, Margin = new Thickness(8, 0, 0, 0), IsDefault = true };
+        var closeBtn = new Button { Content = "关闭", Classes = { "secondary" }, IsCancel = true };
+        var applyBtn = new Button { Content = "应用", Classes = { "primary" }, IsDefault = true };
+        buttons.Children.Add(defaultBtn);
         buttons.Children.Add(removeBtn);
         buttons.Children.Add(closeBtn);
         buttons.Children.Add(applyBtn);
         panel.Children.Add(buttons);
-        box.Content = panel;
+
+        var scroll = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        content.Content = scroll;
 
         string Summary(bool images, bool raster, bool cad, bool menu)
         {
@@ -122,9 +123,18 @@ internal static class IntegrationDialog
                 svc.Apply(images, raster, cad, menu);
                 RefreshChecks();
                 status.Foreground = Ok;
-                status.Text = svc.IsAnyRegistered
-                    ? "已应用 ✔  " + Summary(images, raster, cad, menu)
-                    : "已取消全部登记：LookView 不再是文件关联，也没有右键菜单。";
+                if (svc.IsAnyRegistered)
+                {
+                    status.Text = $"已应用 ✔  {Summary(images, raster, cad, menu)}\n下一步：右键任意图片 → 打开方式 → 选择其他应用 → LookView → 始终使用（或点左侧「打开「默认应用」设置」）。";
+                    if (!rasterInstalled || !cadInstalled)
+                    {
+                        status.Text += "\n提示：未安装的扩展包暂不能登记，把扩展包解压到程序目录后重新打开本窗口即可勾选。";
+                    }
+                }
+                else
+                {
+                    status.Text = "已取消全部登记：LookView 不再是文件关联，也没有右键菜单。";
+                }
             }
             catch (Exception ex)
             {
@@ -152,7 +162,7 @@ internal static class IntegrationDialog
         closeBtn.Click += (_, _) => box.Close();
         box.KeyDown += (_, e) =>
         {
-            if (e.Key == Avalonia.Input.Key.Escape) { box.Close(); e.Handled = true; }
+            if (e.Key == Key.Escape) { box.Close(); e.Handled = true; }
         };
 
         await box.ShowDialog(owner);

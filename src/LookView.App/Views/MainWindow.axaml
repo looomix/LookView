@@ -33,36 +33,82 @@
       </StackPanel>
     </Grid>
 
-    <!-- ===== 工具栏 ===== -->
+    <!-- ===== 工具栏（按钮旁的小徽标 = 快捷键，可在设置中关闭） ===== -->
     <Border Grid.Row="1" Background="#111318" BorderBrush="#22262E" BorderThickness="0,1,0,1">
       <Grid ColumnDefinitions="*,Auto">
         <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
           <StackPanel Orientation="Horizontal" Spacing="2" Margin="10,0" VerticalAlignment="Center">
-            <Button x:Name="OpenButton" Classes="tool" Content="打开" Click="Open_Click" ToolTip.Tip="打开图片或图纸 (Ctrl+O)"/>
+            <Button x:Name="OpenButton" Classes="tool" Click="Open_Click" ToolTip.Tip="打开图片或图纸，可多选 (Ctrl+O)">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="打开" VerticalAlignment="Center"/>
+                <Border Classes="key"><TextBlock Text="Ctrl+O"/></Border>
+              </StackPanel>
+            </Button>
             <Button x:Name="OpenFolderButton" Classes="tool" Content="文件夹" Click="OpenFolder_Click" ToolTip.Tip="用 LookView 打开整个文件夹，并记住这个选择"/>
             <Border Width="1" Height="18" Background="#262B34" Margin="6,0"/>
 
-            <Button x:Name="PrevButton" Classes="tool" Content="‹ 上一张" Click="Prev_Click" ToolTip.Tip="上一张 (←)"/>
-            <Button x:Name="NextButton" Classes="tool" Content="下一张 ›" Click="Next_Click" ToolTip.Tip="下一张 (→)"/>
+            <Button x:Name="PrevButton" Classes="tool" Click="Prev_Click" ToolTip.Tip="上一张 (←)">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="‹ 上一张" VerticalAlignment="Center"/>
+                <Border Classes="key"><TextBlock Text="←"/></Border>
+              </StackPanel>
+            </Button>
+            <Button x:Name="NextButton" Classes="tool" Click="Next_Click" ToolTip.Tip="下一张 (→)">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="下一张 ›" VerticalAlignment="Center"/>
+                <Border Classes="key"><TextBlock Text="→"/></Border>
+              </StackPanel>
+            </Button>
             <Border Width="1" Height="18" Background="#262B34" Margin="6,0"/>
 
             <Button x:Name="ZoomOutButton" Classes="tool" Content="−" FontSize="16" Click="ZoomOut_Click" ToolTip.Tip="缩小 (−)"/>
-            <Button x:Name="ZoomLabel" Classes="tool zoom" Content="100%" Click="ZoomLabel_Click" ToolTip.Tip="点击恢复 100% (1)"/>
+            <Button x:Name="ZoomLabel" Classes="tool zoom" Content="100% ▾" Click="ZoomLabel_Click" ToolTip.Tip="缩放比例：点击选择缩放预设（滚轮以光标为中心缩放）"/>
             <Button x:Name="ZoomInButton" Classes="tool" Content="+" FontSize="15" Click="ZoomIn_Click" ToolTip.Tip="放大 (+)"/>
-            <Button x:Name="FitButton" Classes="tool" Content="适应窗口" Click="Fit_Click" ToolTip.Tip="适应窗口 (0 / 空格)"/>
-            <Button x:Name="ActualButton" Classes="tool" Content="100%" Click="Actual_Click" ToolTip.Tip="原始大小 (1)"/>
-            <Button x:Name="RotateButton" Classes="tool" Content="旋转" Click="Rotate_Click" ToolTip.Tip="顺时针旋转 90° (R)"/>
+            <Button x:Name="FitButton" Classes="tool" Click="Fit_Click" ToolTip.Tip="适应窗口 (0)">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="适应窗口" VerticalAlignment="Center"/>
+                <Border Classes="key"><TextBlock Text="0"/></Border>
+              </StackPanel>
+            </Button>
+            <Button x:Name="RotateButton" Classes="tool" Click="Rotate_Click" ToolTip.Tip="顺时针旋转 90° (R)，保持当前缩放与位置">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="旋转" VerticalAlignment="Center"/>
+                <Border Classes="key"><TextBlock Text="R"/></Border>
+              </StackPanel>
+            </Button>
             <Button x:Name="LayoutButton" Classes="tool" Content="布局" Click="Layout_Click" ToolTip.Tip="CAD 图纸：切换 模型空间 / 图纸布局 (L)"/>
+            <Button x:Name="AnimButton" Classes="tool" Content="⏸ 暂停" IsVisible="False" Click="Anim_Click" ToolTip.Tip="动图：暂停 / 继续 / 重播（空格）"/>
             <Border Width="1" Height="18" Background="#262B34" Margin="6,0"/>
 
-            <Button x:Name="DeleteButton" Classes="tool" Content="删除" Click="Delete_Click" ToolTip.Tip="移到回收站 (Delete)"/>
-            <Button x:Name="InfoButton" Classes="tool" Content="信息" Click="Info_Click" ToolTip.Tip="显示/隐藏信息面板 (I)"/>
-            <Button x:Name="FullscreenButton" Classes="tool" Content="全屏" Click="Fullscreen_Click" ToolTip.Tip="全屏 / 退出全屏 (F11)"/>
-            <Button x:Name="SettingsButton" Classes="tool" Content="设置 ▾" Click="Settings_Click" ToolTip.Tip="排序、背景与扩展包"/>
+            <Button x:Name="DeleteButton" Classes="tool" Click="Delete_Click" ToolTip.Tip="移到回收站 (Delete)">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="删除" VerticalAlignment="Center"/>
+                <Border Classes="key"><TextBlock Text="Del"/></Border>
+              </StackPanel>
+            </Button>
+            <Button x:Name="InfoButton" Classes="tool" Click="Info_Click" ToolTip.Tip="显示/隐藏信息面板 (I)">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="信息" VerticalAlignment="Center"/>
+                <Border Classes="key"><TextBlock Text="I"/></Border>
+              </StackPanel>
+            </Button>
+            <Button x:Name="FullscreenButton" Classes="tool" Click="Fullscreen_Click" ToolTip.Tip="全屏 / 退出全屏 (F11)">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="全屏" VerticalAlignment="Center"/>
+                <Border Classes="key"><TextBlock Text="F11"/></Border>
+              </StackPanel>
+            </Button>
+            <Button x:Name="HelpButton" Classes="tool" Click="Help_Click" ToolTip.Tip="快捷键与操作帮助 (F1)">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="帮助" VerticalAlignment="Center"/>
+                <Border Classes="key"><TextBlock Text="F1"/></Border>
+              </StackPanel>
+            </Button>
+            <Button x:Name="SettingsButton" Classes="tool" Content="设置 ▾" Click="Settings_Click" ToolTip.Tip="设置与选项 (Ctrl+,)：排序、背景、扩展包、文件关联、帮助"/>
           </StackPanel>
         </ScrollViewer>
         <TextBlock x:Name="ToolbarHint" Grid.Column="1" Margin="0,0,14,0" VerticalAlignment="Center"
-                   FontSize="11.5" Foreground="#5F6878" Text="滚轮缩放 · 拖动平移 · 双击切换适应/100%"/>
+                   FontSize="11.5" Foreground="#5F6878" Text="滚轮缩放 · 拖动平移 · 双击切换适应/100% · F1 帮助"/>
       </Grid>
     </Border>
 
@@ -77,17 +123,20 @@
           <Canvas x:Name="TileLayer" IsVisible="False" IsHitTestVisible="False" RenderTransformOrigin="0,0"/>
         </Canvas>
 
-        <!-- 空态 -->
+        <!-- 空态 / 起始页 -->
         <Border x:Name="EmptyPanel" Background="#0B0C0F">
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24,40" MaxWidth="640">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24,40" MaxWidth="680">
               <Image Source="/Assets/app.png" Width="64" Height="64" HorizontalAlignment="Center"/>
               <TextBlock Text="LookView" FontSize="26" FontWeight="Bold" Foreground="#F2F4F8"
                          HorizontalAlignment="Center" Margin="0,16,0,0"/>
               <TextBlock Text="专业、轻快、开源无广告的看图器" FontSize="13" Foreground="#8E97A6"
                          HorizontalAlignment="Center" Margin="0,6,0,0"/>
-              <Button x:Name="EmptyOpenButton" Classes="primary" Content="打开图片或图纸"
-                      HorizontalAlignment="Center" Margin="0,20,0,0" Click="Open_Click"/>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,20,0,0">
+                <Button x:Name="EmptyOpenButton" Classes="primary" Content="打开图片或图纸" Click="Open_Click"/>
+                <Button x:Name="EmptyFolderButton" Classes="secondary" Content="打开文件夹" Click="OpenFolder_Click"/>
+                <Button x:Name="EmptyHelpButton" Classes="link" Content="快捷键与帮助 (F1)" Click="Help_Click"/>
+              </StackPanel>
               <TextBlock Text="也可以把文件或文件夹直接拖到窗口里" FontSize="12" Foreground="#7C8594"
                          HorizontalAlignment="Center" Margin="0,10,0,0"/>
               <TextBlock Text="内置：JPG · PNG · GIF · WebP · BMP · ICO · SVG" FontSize="12" Foreground="#7C8594"
@@ -95,42 +144,67 @@
               <TextBlock Text="离线扩展包：TIFF · PSD · HEIC · AVIF · JXL · EXR · RAW ｜ CAD 图纸 DWG · DXF"
                          FontSize="12" Foreground="#7C8594" HorizontalAlignment="Center" Margin="0,4,0,0"
                          TextWrapping="Wrap" TextAlignment="Center"/>
-              <TextBlock x:Name="PacksStatusText" FontSize="11.5" Foreground="#5F6878"
-                         HorizontalAlignment="Center" Margin="0,8,0,0"/>
-              <TextBlock x:Name="RecentHeader" Text="最近打开" FontSize="12" Foreground="#8E97A6"
-                         HorizontalAlignment="Center" Margin="0,24,0,0" IsVisible="False"/>
+              <Button x:Name="PacksStatusButton" Classes="link" FontSize="11.5" HorizontalAlignment="Center" Margin="0,6,0,0"
+                      Click="PacksStatus_Click" ToolTip.Tip="查看离线扩展包状态与安装步骤"/>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,24,0,0" Spacing="6">
+                <TextBlock x:Name="RecentHeader" Text="最近打开" FontSize="12" Foreground="#8E97A6"
+                           VerticalAlignment="Center" IsVisible="False"/>
+                <Button x:Name="RecentClearButton" Classes="link" Content="清空" FontSize="11" Padding="6,2"
+                        VerticalAlignment="Center" IsVisible="False" Click="ClearRecent_Click" ToolTip.Tip="清空最近打开列表（不会删除文件）"/>
+              </StackPanel>
               <StackPanel x:Name="RecentPanel" Spacing="6" HorizontalAlignment="Center" Margin="0,8,0,0"/>
             </StackPanel>
           </ScrollViewer>
         </Border>
 
+        <!-- 拖拽悬停蒙层 -->
+        <Border x:Name="DropOverlay" IsVisible="False" IsHitTestVisible="False" Margin="18" CornerRadius="12"
+                BorderBrush="#5B9BFF" BorderThickness="2" Background="#331C2B44">
+          <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
+            <TextBlock Text="松开以打开" FontSize="22" FontWeight="SemiBold" Foreground="#EAF1FF" HorizontalAlignment="Center"/>
+            <TextBlock Text="支持图片、专业格式、CAD 图纸，或整个文件夹" FontSize="12.5" Foreground="#A9C4F5" HorizontalAlignment="Center"/>
+          </StackPanel>
+        </Border>
+
         <!-- 加载中 -->
         <Border x:Name="LoadingPanel" IsVisible="False" Background="#AA0B0C0F">
           <Border Background="#151920" BorderBrush="#2A303B" BorderThickness="1" CornerRadius="10"
-                  Padding="24,16" HorizontalAlignment="Center" VerticalAlignment="Center">
-            <StackPanel Spacing="10">
-              <TextBlock Text="正在加载…" FontSize="13" Foreground="#D7DBE3" HorizontalAlignment="Center"/>
-              <ProgressBar IsIndeterminate="True" Width="180" Height="4" MinWidth="0" MinHeight="0"/>
+                  Padding="26,18" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="480">
+            <StackPanel Spacing="8" HorizontalAlignment="Center">
+              <TextBlock x:Name="LoadingTitle" FontSize="13" Foreground="#E2E6EE" HorizontalAlignment="Center"
+                         TextWrapping="Wrap" TextAlignment="Center" MaxWidth="420"/>
+              <TextBlock x:Name="LoadingHint" FontSize="11.5" Foreground="#8E97A6" HorizontalAlignment="Center" IsVisible="False"/>
+              <ProgressBar IsIndeterminate="True" Width="210" Height="4" MinWidth="0" MinHeight="0"/>
+              <Grid ColumnDefinitions="*,Auto" Width="230">
+                <TextBlock x:Name="LoadingElapsed" FontSize="11" Foreground="#7C8594" VerticalAlignment="Center"/>
+                <Button x:Name="LoadingCancelButton" Grid.Column="1" Classes="link" Content="取消 (Esc)" FontSize="11.5"
+                        Padding="6,1" Click="LoadingCancel_Click" ToolTip.Tip="停止等待这次加载，回到之前的状态"/>
+              </Grid>
             </StackPanel>
           </Border>
         </Border>
 
         <!-- 缺失扩展包 / 错误提示 -->
         <Border x:Name="MessagePanel" IsVisible="False" Background="#0B0C0F">
-          <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="580" Margin="24">
-            <Border Width="56" Height="56" CornerRadius="14" Background="#1A2029" HorizontalAlignment="Center">
-              <TextBlock Text="!" FontSize="28" FontWeight="Bold" Foreground="#F0B44C"
-                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Border>
-            <TextBlock x:Name="MessageTitle" FontSize="20" FontWeight="SemiBold" Foreground="#F2F4F8"
-                       HorizontalAlignment="Center" Margin="0,16,0,0" TextWrapping="Wrap" TextAlignment="Center"/>
-            <TextBlock x:Name="MessageBody" FontSize="13" Foreground="#A6AEBC" HorizontalAlignment="Center"
-                       Margin="0,10,0,0" TextWrapping="Wrap" TextAlignment="Center" LineHeight="22"/>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10" Margin="0,20,0,0">
-              <Button x:Name="MessageAction" Classes="primary" Click="MessageAction_Click"/>
-              <Button x:Name="MessageSecondary" Classes="secondary" Click="MessageSecondary_Click"/>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="620" Margin="24,32">
+              <Border Width="56" Height="56" CornerRadius="14" Background="#1A2029" HorizontalAlignment="Center">
+                <TextBlock x:Name="MessageIcon" Text="!" FontSize="28" FontWeight="Bold" Foreground="#F0B44C"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+              <TextBlock x:Name="MessageTitle" FontSize="20" FontWeight="SemiBold" Foreground="#F2F4F8"
+                         HorizontalAlignment="Center" Margin="0,16,0,0" TextWrapping="Wrap" TextAlignment="Center"/>
+              <SelectableTextBlock x:Name="MessageBody" FontSize="13" Foreground="#A6AEBC" HorizontalAlignment="Center"
+                                   Margin="0,10,0,0" TextWrapping="Wrap" TextAlignment="Center" LineHeight="22"/>
+              <WrapPanel HorizontalAlignment="Center" Margin="0,20,0,0" Orientation="Horizontal">
+                <Button x:Name="MessageAction" Classes="primary" Margin="5,0" Click="MessageAction_Click"/>
+                <Button x:Name="MessageSecondary" Classes="secondary" Margin="5,0" Click="MessageSecondary_Click"/>
+                <Button x:Name="MessageTertiary" Classes="secondary" Margin="5,0" Click="MessageTertiary_Click"/>
+                <Button x:Name="MessageHomeButton" Classes="link" Margin="5,0" Content="返回起始页 (Esc)" Click="MessageHome_Click"
+                        ToolTip.Tip="回到起始页，可以重新选择文件或查看最近打开"/>
+              </WrapPanel>
             </StackPanel>
-          </StackPanel>
+          </ScrollViewer>
         </Border>
 
         <!-- 轻提示 -->
@@ -142,11 +216,17 @@
       </Grid>
 
       <!-- 信息面板 -->
-      <Border x:Name="InfoPanel" Grid.Column="1" Width="304" Background="#111318"
+      <Border x:Name="InfoPanel" Grid.Column="1" Width="320" Background="#111318"
               BorderBrush="#22262E" BorderThickness="1,0,0,0">
         <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel Margin="16,14,16,22" Spacing="2">
-            <TextBlock Text="文件信息" FontSize="13" FontWeight="SemiBold" Foreground="#DDE1E8" Margin="0,0,0,8"/>
+          <StackPanel Margin="16,12,16,22" Spacing="2">
+            <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,8">
+              <TextBlock Text="文件信息" FontSize="13" FontWeight="SemiBold" Foreground="#DDE1E8" VerticalAlignment="Center"/>
+              <Button x:Name="InfoCopyPathButton" Grid.Column="1" Classes="link" Content="复制路径" FontSize="11" Padding="6,2"
+                      Click="InfoCopyPath_Click" ToolTip.Tip="复制完整文件路径 (Ctrl+Shift+C)"/>
+              <Button x:Name="InfoRevealButton" Grid.Column="2" Classes="link" Content="定位文件" FontSize="11" Padding="6,2"
+                      Click="InfoReveal_Click" ToolTip.Tip="在资源管理器中显示并选中此文件"/>
+            </Grid>
             <StackPanel x:Name="InfoContent" Spacing="2"/>
           </StackPanel>
         </ScrollViewer>

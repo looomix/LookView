@@ -36,6 +36,12 @@ public sealed class TiledImageSource : IDisposable
     public int OverviewLevelIndex { get; private set; }
     public int FinestLevelIndex => 0;
 
+    /// <summary>
+    /// Upscale factor between the finest decoded level and the native pixel grid.
+    /// 1.0 = true 1:1 at 100%; 2.0 = the finest level holds half the native resolution (100% zoom is interpolated).
+    /// </summary>
+    public double FinestLevelScale => _levels.Count == 0 ? 1.0 : (double)Width / Math.Max(1, _levels[0].Width);
+
     private TiledImageSource(string path, int rawW, int rawH, SKEncodedOrigin origin)
     {
         _path = path;
@@ -121,6 +127,11 @@ public sealed class TiledImageSource : IDisposable
             if (w <= 0 || h <= 0)
             {
                 error = "图片尺寸无效";
+                return null;
+            }
+            if ((long)w * h > MaxSourcePixels)
+            {
+                error = $"图片尺寸过大（{w} × {h}），超过分块加载上限";
                 return null;
             }
             return new TiledImageSource(path, w, h, codec.EncodedOrigin);

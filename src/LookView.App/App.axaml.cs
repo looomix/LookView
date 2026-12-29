@@ -1,7 +1,9 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
 using LookView.App.Views;
+using LookView.Core;
 
 namespace LookView.App;
 
@@ -11,12 +13,22 @@ public partial class App : Application
 
     public static void NotifyExternalOpen(string path) => Main?.OpenFromExternal(path);
 
+    public static void NotifyExternalActivate() => Main?.BringToFront();
+
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            // UI-thread exceptions are logged and surfaced as a toast instead of terminating the app mid-browse.
+            Dispatcher.UIThread.UnhandledException += (_, e) =>
+            {
+                Log.Error("UI 线程未处理异常", e.Exception);
+                e.Handled = true;
+                try { Main?.HandleUnexpectedException(e.Exception); } catch { /* ignore */ }
+            };
+
             var window = new MainWindow();
             Main = window;
             desktop.MainWindow = window;

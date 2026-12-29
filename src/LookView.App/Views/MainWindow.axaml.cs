@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -41,15 +41,21 @@ public partial class MainWindow : Window
 
     // Load pipeline
     private int _loadGeneration;
+    private CancellationTokenSource? _loadCts;
     private readonly Dictionary<string, ImageLoadResult> _preload = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _inflight = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _cacheGate = new();
     private FileNavigator? _navigator;
     private int _navigatorIndex = -1;
+    private bool _adHocNavigator;
+    private DateTime _loadStartedUtc;
+    private DispatcherTimer? _loadingTimer;
 
     // Message panel actions
     private Action? _messageAction;
     private Action? _messageSecondaryAction;
+    private Action? _messageTertiaryAction;
+    private string? _errorDetail;
 
     // Panning
     private bool _panning;
@@ -59,14 +65,30 @@ public partial class MainWindow : Window
     // CAD layout switching (null = model space)
     private string? _cadLayout;
     private List<string> _cadLayouts = new();
+    private bool _cadLayoutsQueried;
+
+    // Delete / rename guards
+    private bool _deleting;
+    private long _lastDeleteTicks;
 
     // Tiled loading for huge images
     private TiledImageSource? _tiled;
     private readonly Dictionary<long, Image> _tileCache = new();
     private readonly Queue<long> _tileOrder = new();
+    private readonly Dictionary<long, int> _tileFailures = new();
     private int _tileGen;
     private int _tileLevelIndex = -1;
     private DispatcherTimer? _tileTimer;
+
+    // Animation
+    private AnimationData? _animation;
+    private WriteableBitmap? _animBitmap;
+    private DispatcherTimer? _animTimer;
+    private int _animFrame;
+    private int _animLoopsDone;
+    private bool _animPlaying;
+    private bool _animPaused;
+    private bool _animFinished;
 
     private static IBrush? _checkerBrush;
 
@@ -86,17 +108,24 @@ public partial class MainWindow : Window
 
         Width = _settings.WindowWidth;
         Height = _settings.WindowHeight;
+        if (_settings.WindowX is int wx && _settings.WindowY is int wy)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Position = new PixelPoint(wx, wy);
+        }
         Topmost = _settings.AlwaysOnTop;
         _infoVisible = _settings.ShowInfoPanel;
         InfoPanel.IsVisible = false;
 
         ApplyBackground();
+        ApplyBadgeVisibility();
         UpdatePinVisual();
         RefreshEmptyPanel();
         UpdateToolbarState();
 
         AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
+        AddHandler(DragDrop.DragLeaveEvent, OnDragLeave);
         AddHandler(DragDrop.DropEvent, OnDrop);
 
         Opened += OnOpened;
@@ -112,6 +141,7 @@ public partial class MainWindow : Window
         ViewportHost.PointerPressed += OnViewportPointerPressed;
         ViewportHost.PointerMoved += OnViewportPointerMoved;
         ViewportHost.PointerReleased += OnViewportPointerReleased;
+        ViewportHost.PointerCaptureLost += (_, _) => EndPan();
         ViewportHost.DoubleTapped += OnViewportDoubleTapped;
     }
 
@@ -133,7 +163,9 @@ public partial class MainWindow : Window
                 double maxH = Math.Max(MinHeight, sh * 0.94);
                 if (Width > maxW) Width = maxW;
                 if (Height > maxH) Height = maxH;
-                if (Position.X + Width > sw + 1 || Position.Y + Height > sh + 1)
+                bool offScreen = Position.X + Width > sw + 1 || Position.Y + Height > sh + 1
+                                 || Position.X < -1 || Position.Y < -1;
+                if (offScreen)
                 {
                     Position = new PixelPoint(
                         Math.Max(0, (int)((sw - Width) / 2)),
@@ -151,21 +183,26 @@ public partial class MainWindow : Window
             WindowState = WindowState.Maximized;
         }
 
-        var start = Program.StartupArgs.FirstOrDefault(a => !a.StartsWith("--") && File.Exists(a));
+        var start = Program.StartupArgs.FirstOrDefault(a => !a.StartsWith("--") && (File.Exists(a) || Directory.Exists(a)));
         if (start is not null)
         {
-            _ = LoadFileAsync(Path.GetFullPath(start));
+            if (Directory.Exists(start)) _ = OpenDirectoryAsync(start);
+            else _ = LoadFileAsync(Path.GetFullPath(start));
         }
     }
 
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
+        CancelLoadToken();
+        _loadingTimer?.Stop();
         StopAnimation();
         ResetTiled();
         if (WindowState == WindowState.Normal)
         {
             _settings.WindowWidth = Bounds.Width;
             _settings.WindowHeight = Bounds.Height;
+            _settings.WindowX = Position.X;
+            _settings.WindowY = Position.Y;
         }
         _settings.Maximized = WindowState == WindowState.Maximized;
         _settings.ShowInfoPanel = _infoVisible;
@@ -173,12 +210,36 @@ public partial class MainWindow : Window
         _settingsStore.Save(_settings);
     }
 
+    /// <summary>Opens a file or folder forwarded from another LookView invocation (file association, second launch, pipe).</summary>
     public void OpenFromExternal(string path)
     {
-        if (!File.Exists(path)) return;
+        BringToFront();
+        if (Directory.Exists(path))
+        {
+            _ = OpenDirectoryAsync(path);
+            return;
+        }
+        if (File.Exists(path)) _ = LoadFileAsync(path);
+    }
+
+    public void BringToFront()
+    {
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
-        _ = LoadFileAsync(path);
+    }
+
+    /// <summary>Last-resort UI handler: surface the problem as a toast + log line instead of crashing the window.</summary>
+    public void HandleUnexpectedException(Exception ex)
+    {
+        try
+        {
+            HideLoading();
+            ShowToast("发生意外错误，已记录到日志：" + ex.Message, 4200);
+        }
+        catch
+        {
+            // ignore
+        }
     }
 
     // =====================================================================
@@ -193,75 +254,178 @@ public partial class MainWindow : Window
 
     private static string CacheKey(string path) => path.ToLowerInvariant() + "|" + SafeTicks(path);
 
-    private async Task LoadFileAsync(string path, bool addToRecent = true)
+    private void CancelLoadToken()
     {
-        path = Path.GetFullPath(path);
-        bool sameFile = string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase);
-        if (!sameFile)
-        {
-            _cadLayout = null;
-            _cadLayouts = new List<string>();
-        }
-        int gen = ++_loadGeneration;
+        try { _loadCts?.Cancel(); } catch { /* ignore */ }
+    }
 
-        TitleText.Text = Path.GetFileName(path);
-        EmptyPanel.IsVisible = false;
-        MessagePanel.IsVisible = false;
-        LoadingPanel.IsVisible = true;
-
-        ImageLoadResult result;
-        var key = CacheKey(path);
-        ImageLoadResult? cached;
-        lock (_cacheGate)
+    private async Task LoadFileAsync(string path, bool addToRecent = true, bool preserveView = false)
+    {
+        int gen = 0;
+        try
         {
-            _preload.TryGetValue(key, out cached);
-        }
-
-        if (cached is not null && cached.Status == LoadStatus.Ok)
-        {
-            result = cached;
-        }
-        else
-        {
-            // Huge core rasters open through the tiled pipeline (fast overview first, detail tiles on demand).
-            if (TiledImageSource.IsTiledCandidate(path, out _, out _) && await TryLoadTiledAsync(path, gen, addToRecent))
+            path = Path.GetFullPath(path);
+            bool sameFile = string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase);
+            if (!sameFile)
             {
-                return;
+                _cadLayout = null;
+                _cadLayouts = new List<string>();
+                _cadLayoutsQueried = false;
             }
-            var layout = _cadLayout;
-            result = await Task.Run(() => _loader.Load(path, ImageLoader.DefaultMaxDimension, layout));
-        }
+            gen = ++_loadGeneration;
+            // A newer request supersedes the previous one: cancel its decode / extension-host process.
+            var prev = _loadCts;
+            _loadCts = new CancellationTokenSource();
+            try { prev?.Cancel(); } catch { /* ignore */ }
+            var ct = _loadCts.Token;
 
-        if (gen != _loadGeneration) return; // a newer request superseded this one
-        LoadingPanel.IsVisible = false;
-        _currentPath = path;
+            TitleText.Text = Path.GetFileName(path);
+            EmptyPanel.IsVisible = false;
+            MessagePanel.IsVisible = false;
+            ShowLoading(path);
 
-        if (result.Status == LoadStatus.Ok && result.Pixels is not null)
-        {
-            ApplyImage(result.Pixels);
-            StartAnimation(result.Animation);
-            EnsureNavigator(path);
-            UpdateAfterLoad(path, result, addToRecent);
-            SchedulePreload();
+            ImageLoadResult result;
+            var key = CacheKey(path);
+            ImageLoadResult? cached;
+            lock (_cacheGate)
+            {
+                _preload.TryGetValue(key, out cached);
+            }
+
+            if (cached is not null && cached.Status == LoadStatus.Ok)
+            {
+                result = cached;
+            }
+            else
+            {
+                // Huge core rasters open through the tiled pipeline (fast overview first, detail tiles on demand).
+                if (TiledImageSource.IsTiledCandidate(path, out _, out _) && await TryLoadTiledAsync(path, gen, addToRecent, preserveView, ct))
+                {
+                    return;
+                }
+                if (gen != _loadGeneration) return;
+                var layout = _cadLayout;
+                result = await Task.Run(() =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return _loader.Load(path, ImageLoader.DefaultMaxDimension, layout, null, ct);
+                }, ct);
+            }
+
+            ct.ThrowIfCancellationRequested();
+            if (gen != _loadGeneration) return; // a newer request superseded this one
+            HideLoading();
+            _currentPath = path;
+
+            if (result.Status == LoadStatus.Ok && result.Pixels is not null)
+            {
+                ApplyImage(result.Pixels, preserveView && sameFile);
+                StartAnimation(result.Animation);
+                EnsureNavigator(path);
+                UpdateAfterLoad(path, result, addToRecent);
+                SchedulePreload();
+            }
+            else if (result.Status == LoadStatus.NeedsExtensionPack)
+            {
+                ShowPackNeeded(path, result);
+                EnsureNavigator(path);
+                UpdateAfterMissing();
+            }
+            else
+            {
+                ShowLoadError(path, result);
+                EnsureNavigator(path);
+                UpdateAfterMissing();
+            }
         }
-        else if (result.Status == LoadStatus.NeedsExtensionPack)
+        catch (OperationCanceledException)
         {
-            ShowPackNeeded(path, result);
-            EnsureNavigator(path);
-            UpdateAfterMissing();
+            // Superseded by a newer request, cancelled by the user, or the window is closing.
+            if (gen == _loadGeneration)
+            {
+                HideLoading();
+            }
         }
-        else
+        catch (Exception ex)
         {
-            ShowLoadError(path, result.Error);
-            EnsureNavigator(path);
-            UpdateAfterMissing();
+            Log.Error("加载流程异常: " + path, ex);
+            if (gen == _loadGeneration)
+            {
+                HideLoading();
+                StopAnimation();
+                ResetTiled();
+                _hasImage = false;
+                MainImage.Source = null;
+                MainImage.IsVisible = false;
+                ShowLoadError(path, ImageLoadResult.Fail(LoadFailureKind.DecoderFailed, "加载时发生意外错误：" + ex.Message));
+                try { EnsureNavigator(path); } catch { /* ignore */ }
+                UpdateAfterMissing();
+            }
         }
     }
 
-    private void ApplyImage(DecodedPixels px)
+    private void ShowLoading(string path)
+    {
+        LoadingPanel.IsVisible = true;
+        _loadStartedUtc = DateTime.UtcNow;
+        var spec = FormatRegistry.Find(path);
+        var ext = Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
+        LoadingTitle.Text = $"正在打开 {Path.GetFileName(path)}" + (ext.Length > 0 ? $"（{ext}）" : "");
+        string hint = spec?.Pack switch
+        {
+            Packs.Cad => "CAD 图纸：首次打开需要解析图纸并栅格化，请稍候",
+            Packs.Raster => "专业格式：由离线扩展包解码，大文件可能需要几秒",
+            _ => "",
+        };
+        LoadingHint.Text = hint;
+        LoadingHint.IsVisible = hint.Length > 0;
+        LoadingElapsed.Text = "";
+        LoadingCancelButton.IsVisible = false;
+        if (_loadingTimer is null)
+        {
+            _loadingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            _loadingTimer.Tick += (_, _) => UpdateLoadingElapsed();
+        }
+        _loadingTimer.Start();
+    }
+
+    private void UpdateLoadingElapsed()
+    {
+        if (!LoadingPanel.IsVisible) { _loadingTimer?.Stop(); return; }
+        double sec = (DateTime.UtcNow - _loadStartedUtc).TotalSeconds;
+        LoadingElapsed.Text = sec >= 0.8 ? $"已用 {sec:0.0} 秒" : "";
+        LoadingCancelButton.IsVisible = sec >= 1.0;
+    }
+
+    private void HideLoading()
+    {
+        LoadingPanel.IsVisible = false;
+        _loadingTimer?.Stop();
+    }
+
+    /// <summary>User pressed "取消 (Esc)" or Esc while loading: invalidate the request and return to the previous state.</summary>
+    private void CancelLoad()
+    {
+        if (!LoadingPanel.IsVisible) return;
+        _loadGeneration++;
+        CancelLoadToken();
+        HideLoading();
+        if (_hasImage && _currentPath is not null)
+        {
+            TitleText.Text = Path.GetFileName(_currentPath);
+        }
+        else
+        {
+            ShowEmptyState();
+        }
+        ShowToast("已取消加载");
+    }
+
+    private void ApplyImage(DecodedPixels px, bool preserveView = false)
     {
         StopAnimation();
         ResetTiled();
+        bool keepView = preserveView && _hasImage;
         try
         {
             var writeable = new WriteableBitmap(new PixelSize(px.Width, px.Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
@@ -285,14 +449,23 @@ public partial class MainWindow : Window
             MainImage.IsVisible = true;
             _imgW = px.Width;
             _imgH = px.Height;
-            _rotation = 0;
-            _panX = _panY = 0;
-            _fitMode = true;
             _hasImage = true;
             EmptyPanel.IsVisible = false;
             MessagePanel.IsVisible = false;
             InfoPanel.IsVisible = _infoVisible;
-            LayoutImage(resetPan: true);
+            if (keepView)
+            {
+                // e.g. switching CAD layouts: keep rotation, zoom and position instead of snapping back to "fit".
+                if (_fitMode) LayoutImage(resetPan: true);
+                else ApplyTransform();
+            }
+            else
+            {
+                _rotation = 0;
+                _panX = _panY = 0;
+                _fitMode = true;
+                LayoutImage(resetPan: true);
+            }
         }
         catch (Exception ex)
         {
@@ -306,9 +479,13 @@ public partial class MainWindow : Window
     // Tiled loading for very large images
     // =====================================================================
 
-    private async Task<bool> TryLoadTiledAsync(string path, int gen, bool addToRecent)
+    private async Task<bool> TryLoadTiledAsync(string path, int gen, bool addToRecent, bool preserveView, CancellationToken ct)
     {
-        var session = await Task.Run(() => TiledImageSource.TryOpen(path, out _));
+        var session = await Task.Run(() =>
+        {
+            try { return TiledImageSource.TryOpen(path, out _); }
+            catch (Exception ex) { Log.Warn("打开分块图源失败: " + ex.Message); return null; }
+        }, ct);
         if (gen != _loadGeneration)
         {
             session?.Dispose();
@@ -316,37 +493,50 @@ public partial class MainWindow : Window
         }
         if (session is null) return false;
 
-        var overview = await Task.Run(() => session.GetOverview());
-        if (gen != _loadGeneration)
+        try
         {
-            session.Dispose();
+            DecodedPixels? overview = null;
+            await Task.Run(() =>
+            {
+                try { overview = session.GetOverview(); }
+                catch (Exception ex) { Log.Warn("生成大图预览失败: " + ex.Message); }
+            }, ct);
+            if (gen != _loadGeneration)
+            {
+                session.Dispose();
+                return true;
+            }
+            if (overview is null)
+            {
+                session.Dispose();
+                return false;
+            }
+
+            HideLoading();
+            _currentPath = path;
+            ApplyImage(overview, preserveView);
+            // Coordinate space is the native pixel grid so that 100% means 1:1; the overview bitmap is stretched to it.
+            _imgW = session.Width;
+            _imgH = session.Height;
+            _tiled = session;
+            TileLayer.IsVisible = true;
+            _tileLevelIndex = -1;
+            _tileFailures.Clear();
+            LayoutImage(resetPan: true);
+            ScheduleTiles(0);
+
+            var spec = FormatRegistry.Find(path);
+            var res = ImageLoadResult.Ok(overview, spec?.DisplayName ?? "图片");
+            EnsureNavigator(path);
+            UpdateAfterLoad(path, res, addToRecent);
+            SchedulePreload();
             return true;
         }
-        if (overview is null)
+        catch
         {
             session.Dispose();
-            return false;
+            throw;
         }
-
-        LoadingPanel.IsVisible = false;
-        _currentPath = path;
-        ApplyImage(overview);
-        // Coordinate space is the native pixel grid so that 100% means 1:1; the overview bitmap is stretched to it.
-        _imgW = session.Width;
-        _imgH = session.Height;
-        LayoutImage(resetPan: true);
-
-        _tiled = session;
-        TileLayer.IsVisible = true;
-        _tileLevelIndex = -1;
-        ScheduleTiles(0);
-
-        var spec = FormatRegistry.Find(path);
-        var res = ImageLoadResult.Ok(overview, spec?.DisplayName ?? "图片");
-        EnsureNavigator(path);
-        UpdateAfterLoad(path, res, addToRecent);
-        SchedulePreload();
-        return true;
     }
 
     private void ResetTiled()
@@ -361,6 +551,7 @@ public partial class MainWindow : Window
         foreach (var img in _tileCache.Values) img.Source = null;
         _tileCache.Clear();
         _tileOrder.Clear();
+        _tileFailures.Clear();
         TileLayer.IsVisible = false;
         TileLayer.RenderTransform = null;
         _tileLevelIndex = -1;
@@ -425,6 +616,7 @@ public partial class MainWindow : Window
                 TileLayer.Children.Clear();
                 _tileCache.Clear();
                 _tileOrder.Clear();
+                _tileFailures.Clear();
             }
             return;
         }
@@ -435,6 +627,7 @@ public partial class MainWindow : Window
             TileLayer.Children.Clear();
             _tileCache.Clear();
             _tileOrder.Clear();
+            _tileFailures.Clear();
         }
 
         var lv = src.Levels[chosen];
@@ -453,6 +646,8 @@ public partial class MainWindow : Window
             {
                 long key = ((long)chosen << 48) | ((long)c << 24) | (long)(uint)r;
                 if (_tileCache.ContainsKey(key)) continue;
+                // Give up on a tile after two failed attempts (the stretched overview stays visible underneath).
+                if (_tileFailures.TryGetValue(key, out var failed) && failed >= 2) continue;
 
                 // Reserve a hidden placeholder so the same tile is not requested twice while decoding.
                 var placeholder = new Image { Width = tileImg, Height = tileImg, Stretch = Stretch.Fill, IsVisible = false };
@@ -467,20 +662,28 @@ public partial class MainWindow : Window
                 {
                     DecodedPixels? tile = null;
                     try { tile = src.GetTile(level, cc, rr); } catch (Exception ex) { Log.Warn("分块解码失败: " + ex.Message); }
-                    if (tile is null) return;
                     Dispatcher.UIThread.Post(() =>
                     {
                         if (gen != _tileGen || !_tileCache.TryGetValue(key, out var img)) return;
+                        if (tile is null)
+                        {
+                            DropTile(key, img);
+                            _tileFailures[key] = _tileFailures.TryGetValue(key, out var n) ? n + 1 : 1;
+                            return;
+                        }
                         try
                         {
                             img.Source = ToWriteableBitmap(tile);
                             img.Width = tile.Width * scale;
                             img.Height = tile.Height * scale;
                             img.IsVisible = true;
+                            _tileFailures.Remove(key);
                         }
                         catch (Exception ex)
                         {
                             Log.Warn("分块显示失败: " + ex.Message);
+                            DropTile(key, img);
+                            _tileFailures[key] = _tileFailures.TryGetValue(key, out var n) ? n + 1 : 1;
                         }
                     });
                 });
@@ -491,13 +694,16 @@ public partial class MainWindow : Window
         while (_tileOrder.Count > 96)
         {
             long old = _tileOrder.Dequeue();
-            if (_tileCache.TryGetValue(old, out var oldImg))
-            {
-                if (oldImg.Parent is Canvas parent) parent.Children.Remove(oldImg);
-                oldImg.Source = null;
-                _tileCache.Remove(old);
-            }
+            if (_tileCache.TryGetValue(old, out var oldImg)) DropTile(old, oldImg);
         }
+    }
+
+    /// <summary>Removes a tile (placeholder or failed one) so it can be requested again later.</summary>
+    private void DropTile(long key, Image img)
+    {
+        if (img.Parent is Canvas parent) parent.Children.Remove(img);
+        img.Source = null;
+        _tileCache.Remove(key);
     }
 
     private static WriteableBitmap ToWriteableBitmap(DecodedPixels px)
@@ -521,6 +727,14 @@ public partial class MainWindow : Window
 
     private void EnsureNavigator(string path)
     {
+        // Ad-hoc list from multi-select open / multi-file drop: keep it while the file is part of it.
+        if (_adHocNavigator && _navigator is not null && _navigator.IndexOf(path) >= 0)
+        {
+            _navigatorIndex = _navigator.IndexOf(path);
+            return;
+        }
+        _adHocNavigator = false;
+
         var dir = Path.GetDirectoryName(path);
         if (string.IsNullOrEmpty(dir))
         {
@@ -576,21 +790,27 @@ public partial class MainWindow : Window
 
     private void ShowEmptyState()
     {
+        CancelLoadToken();
         StopAnimation();
         ResetTiled();
         _loadGeneration++;
+        HideLoading();
+        DropOverlay.IsVisible = false;
         _hasImage = false;
         _currentPath = null;
         _imgW = _imgH = 0;
+        _cadLayout = null;
+        _cadLayouts = new List<string>();
+        _cadLayoutsQueried = false;
         MainImage.Source = null;
         MainImage.IsVisible = false;
-        LoadingPanel.IsVisible = false;
         MessagePanel.IsVisible = false;
         EmptyPanel.IsVisible = true;
         InfoPanel.IsVisible = false;
         InfoContent.Children.Clear();
         TitleText.Text = AppInfo.Tagline;
         StatusNav.Text = "未打开图片";
+        ToolTip.SetTip(StatusNav, null);
         StatusCenter.Text = "";
         StatusRight.Text = "";
         UpdateToolbarState();
@@ -600,9 +820,10 @@ public partial class MainWindow : Window
     private void RefreshEmptyPanel()
     {
         RecentPanel.Children.Clear();
-        _settings.PruneRecent();
+        if (_settings.PruneRecent()) SaveSettings();
         var recent = _settings.RecentFiles.Where(File.Exists).Take(6).ToList();
         RecentHeader.IsVisible = recent.Count > 0;
+        RecentClearButton.IsVisible = recent.Count > 0;
         foreach (var path in recent)
         {
             string name = Path.GetFileName(path);
@@ -623,41 +844,68 @@ public partial class MainWindow : Window
             };
             ToolTip.SetTip(btn, path);
             btn.Click += (_, _) => { if (btn.Tag is string p) _ = LoadFileAsync(p); };
-            RecentPanel.Children.Add(btn);
+
+            var reveal = new Button { Classes = { "mini" }, Content = "↗", Tag = path };
+            ToolTip.SetTip(reveal, "在资源管理器中显示");
+            reveal.Click += (_, _) => { if (reveal.Tag is string p) SystemActions.RevealInExplorer(p); };
+
+            var remove = new Button { Classes = { "mini" }, Content = "✕", Tag = path };
+            ToolTip.SetTip(remove, "从「最近打开」中移除（不会删除文件）");
+            remove.Click += (_, _) =>
+            {
+                if (remove.Tag is string p && _settings.RemoveRecent(p))
+                {
+                    SaveSettings();
+                    RefreshEmptyPanel();
+                }
+            };
+
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
+            row.Children.Add(btn);
+            row.Children.Add(reveal);
+            row.Children.Add(remove);
+            RecentPanel.Children.Add(row);
         }
 
         bool raster = _paths.IsPackInstalled(Packs.Raster);
         bool cad = _paths.IsPackInstalled(Packs.Cad);
-        PacksStatusText.Text = $"扩展包状态：专业格式 {(raster ? "已安装" : "未安装")}  ·  CAD 图纸 {(cad ? "已安装" : "未安装")}（可在「设置 ▾」中管理）";
+        PacksStatusButton.Content = $"离线扩展包：专业格式 {(raster ? "已安装 ✓" : "未安装")}  ·  CAD 图纸 {(cad ? "已安装 ✓" : "未安装")}  · 点击管理 / 安装 ›";
     }
 
     private void ShowPackNeeded(string path, ImageLoadResult result)
     {
+        StopAnimation();
+        ResetTiled();
         _hasImage = false;
         MainImage.Source = null;
         MainImage.IsVisible = false;
         EmptyPanel.IsVisible = false;
-        LoadingPanel.IsVisible = false;
+        HideLoading();
 
         string pack = result.RequiredPack ?? Packs.Cad;
         string packName = Packs.DisplayName(pack);
         string formatName = result.FormatName ?? FormatRegistry.Find(path)?.DisplayName ?? "该格式";
         string packDir = Path.Combine(_paths.ExtensionsDir, pack);
+        string exeName = pack == Packs.Cad ? "LookView.Ext.Cad.exe" : "LookView.Ext.Raster.exe";
 
+        MessageIcon.Text = "包";
         MessageTitle.Text = $"需要安装「{packName}」";
         MessageBody.Text =
             $"{Path.GetFileName(path)} 是 {formatName}。\n\n" +
             $"LookView 内核保持轻量，这类格式由离线扩展包提供解码。\n" +
-            $"请下载「{packName}」并解压到下面的目录（保持 LookView.Ext.{pack}.exe 直接位于该目录内），然后重新打开此文件：\n\n" +
-            packDir + "\n\n" +
+            $"安装方法：打开发布页下载扩展包 → 解压到程序目录 → 点「重试」。\n\n" +
+            $"扩展包目录：{packDir}\n" +
+            $"（解压后 {exeName} 应直接位于该目录内）\n\n" +
+            $"发布页：{AppInfo.ReleasesUrl}\n\n" +
             "扩展包完全离线、免费、不联网；安装后核心格式依旧秒开，不会拖慢启动速度。";
 
-        _messageAction = () => OpenFolder(packDir, create: true);
-        _messageSecondaryAction = () => _ = OpenFileDialogAsync();
-        MessageAction.Content = "打开扩展包目录";
-        MessageAction.IsVisible = true;
-        MessageSecondary.Content = "打开其他图片";
-        MessageSecondary.IsVisible = true;
+        _messageAction = () => SystemActions.OpenUrl(AppInfo.ReleasesUrl);
+        _messageSecondaryAction = () => SystemActions.OpenFolder(packDir, create: true);
+        _messageTertiaryAction = () => _ = LoadFileAsync(path, addToRecent: false);
+        _errorDetail = null;
+        MessageAction.Content = "下载扩展包（打开发布页）";
+        MessageSecondary.Content = "打开扩展包目录";
+        MessageTertiary.Content = "重试";
         MessagePanel.IsVisible = true;
 
         TitleText.Text = Path.GetFileName(path);
@@ -666,21 +914,38 @@ public partial class MainWindow : Window
         StatusRight.Text = "";
     }
 
-    private void ShowLoadError(string path, string? error)
+    private void ShowLoadError(string path, ImageLoadResult result)
     {
+        StopAnimation();
+        ResetTiled();
         _hasImage = false;
         MainImage.Source = null;
         MainImage.IsVisible = false;
         EmptyPanel.IsVisible = false;
-        LoadingPanel.IsVisible = false;
+        HideLoading();
 
-        MessageTitle.Text = "无法打开这张图片";
-        MessageBody.Text = $"{Path.GetFileName(path)}\n\n{error ?? "未知错误"}";
-        _messageAction = () => _ = OpenFileDialogAsync();
-        _messageSecondaryAction = null;
-        MessageAction.Content = "打开其他图片";
-        MessageAction.IsVisible = true;
-        MessageSecondary.IsVisible = false;
+        var (title, suggestion) = result.FailureKind switch
+        {
+            LoadFailureKind.NotFound => ("找不到这个文件", "文件可能已被移动、重命名或删除。可以点「在文件夹中显示」查看，或返回起始页重新选择。"),
+            LoadFailureKind.AccessDenied => ("没有权限读取这个文件", "文件可能正被其他程序独占打开，或当前账户没有读取权限。请关闭占用它的程序后点「重试」。"),
+            LoadFailureKind.Unsupported => ("不支持的格式", "LookView 目前不能打开这种文件，请换一个文件试试。"),
+            LoadFailureKind.TooLarge => ("图片尺寸过大，已停止解码", "为保护内存，超过安全上限（2.5 亿像素）的图片不会整张解码。可以先用其他工具缩小尺寸后再打开。"),
+            LoadFailureKind.Corrupted => ("文件可能已损坏或格式不符", "文件内容无法按该格式解析：可能下载不完整、被截断，或扩展名与实际内容不一致。试试重新获取该文件。"),
+            LoadFailureKind.Timeout => ("解析超时，已中止", "图纸或专业格式处理时间过长，已停止本次加载。文件可能过于复杂，可以点「重试」再试一次。"),
+            LoadFailureKind.ExtensionHost => ("扩展包处理失败", "离线扩展包返回了错误。可以点「重试」，并确认扩展包完整解压在程序目录的 extensions 文件夹下。"),
+            _ => ("无法打开这张图片", "解码器处理时出错了。可以点「重试」，或换一个文件试试。"),
+        };
+
+        MessageIcon.Text = result.FailureKind == LoadFailureKind.Timeout ? "⏱" : "!";
+        MessageTitle.Text = title;
+        _errorDetail = $"[{result.FailureKind}] {path}\n{result.Error ?? ""}";
+        MessageBody.Text = $"{Path.GetFileName(path)}\n\n{suggestion}\n\n错误详情：{result.Error ?? "未知错误"}";
+        _messageAction = () => _ = LoadFileAsync(path, addToRecent: false);
+        _messageSecondaryAction = () => SystemActions.RevealInExplorer(path);
+        _messageTertiaryAction = CopyErrorDetail;
+        MessageAction.Content = "重试";
+        MessageSecondary.Content = "在文件夹中显示";
+        MessageTertiary.Content = "复制错误详情";
         MessagePanel.IsVisible = true;
 
         TitleText.Text = Path.GetFileName(path);
@@ -689,11 +954,22 @@ public partial class MainWindow : Window
         StatusRight.Text = "";
     }
 
-    private void ShowToast(string text)
+    private void CopyErrorDetail()
+    {
+        if (_errorDetail is null) return;
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is null) return;
+        _ = clipboard.SetTextAsync(_errorDetail);
+        ShowToast("已复制错误详情");
+    }
+
+    private void ShowToast(string text, int? durationMs = null)
     {
         ToastText.Text = text;
         ToastBorder.IsVisible = true;
         _toastTimer.Stop();
+        // Longer messages stay on screen long enough to read.
+        _toastTimer.Interval = TimeSpan.FromMilliseconds(durationMs ?? Math.Clamp(2200 + text.Length * 45, 2200, 4800));
         _toastTimer.Start();
     }
 
@@ -718,6 +994,21 @@ public partial class MainWindow : Window
         AddInfoRow("尺寸", $"{_imgW} × {_imgH}");
         AddInfoRow("像素", $"{_imgW * (long)_imgH / 1_000_000.0:0.0} MP");
         AddInfoRow("解码", result.Decoder ?? "Skia");
+        if (_tiled is not null)
+        {
+            var s = _tiled.FinestLevelScale;
+            AddInfoRow("加载方式", s > 1.001
+                ? $"分块加载（最细有效 {100 / s:0}%，放大到 100% 时为插值显示）"
+                : "分块加载（1:1 像素）");
+        }
+        if (result.Animation is { IsAnimated: true } anim)
+        {
+            string loops = anim.LoopCount == 0 ? "无限循环" : $"播放 {anim.LoopCount} 次";
+            double totalSec = anim.DelaysMs.Sum() / 1000.0;
+            AddInfoRow("动画", $"{anim.Frames.Count} 帧 · {loops} · 总时长 {totalSec:0.0} 秒");
+            if (anim.Truncated)
+                AddInfoRow("提示", $"帧数超过上限，仅载入前 {anim.Frames.Count} 帧");
+        }
 
         try
         {
@@ -748,9 +1039,10 @@ public partial class MainWindow : Window
 
     private void AddInfoRow(string label, string value)
     {
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("72,*"), Margin = new Thickness(0, 1) };
-        var l = new TextBlock { Text = label, FontSize = 11.5, Foreground = new SolidColorBrush(Color.Parse("#7C8594")), TextWrapping = TextWrapping.Wrap };
-        var v = new TextBlock { Text = value, FontSize = 12, Foreground = new SolidColorBrush(Color.Parse("#C9D0DC")), TextWrapping = TextWrapping.Wrap };
+        // Values are selectable so paths, camera data etc. can be copied right out of the panel.
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("86,*"), Margin = new Thickness(0, 1) };
+        var l = new TextBlock { Text = label, FontSize = 11.5, Foreground = new SolidColorBrush(Color.Parse("#7C8594")), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Top };
+        var v = new SelectableTextBlock { Text = value, FontSize = 12, Foreground = new SolidColorBrush(Color.Parse("#C9D0DC")), TextWrapping = TextWrapping.Wrap };
         Grid.SetColumn(v, 1);
         grid.Children.Add(l);
         grid.Children.Add(v);
@@ -793,12 +1085,27 @@ public partial class MainWindow : Window
         ApplyTransform();
     }
 
+    /// <summary>Keeps at least ~72 px of the image inside the viewport so it can never be dragged completely out of sight.</summary>
+    private void ClampPan(double vw, double vh)
+    {
+        bool rotated = (_rotation % 180) != 0;
+        double dw = _zoom * (rotated ? _imgH : _imgW);
+        double dh = _zoom * (rotated ? _imgW : _imgH);
+        const double margin = 72;
+        double mx = Math.Max(0, (dw + vw) / 2 - Math.Min(margin, dw / 2 + 1));
+        double my = Math.Max(0, (dh + vh) / 2 - Math.Min(margin, dh / 2 + 1));
+        _panX = Math.Clamp(_panX, -mx, mx);
+        _panY = Math.Clamp(_panY, -my, my);
+    }
+
     private void ApplyTransform()
     {
         if (!_hasImage) return;
         double vw = ViewportHost.Bounds.Width;
         double vh = ViewportHost.Bounds.Height;
         if (vw <= 1 || vh <= 1) return;
+
+        ClampPan(vw, vh);
 
         double cx = _imgW / 2.0;
         double cy = _imgH / 2.0;
@@ -823,7 +1130,7 @@ public partial class MainWindow : Window
             TileLayer.RenderTransform = new MatrixTransform(matrix);
             ScheduleTiles(45);
         }
-        ZoomLabel.Content = $"{Math.Round(_zoom * 100)}%";
+        ZoomLabel.Content = $"{Math.Round(_zoom * 100)}% ▾";
         UpdateStatusRight();
 
         if (Environment.GetEnvironmentVariable("LOOKVIEW_DEBUG_LAYOUT") == "1")
@@ -854,21 +1161,10 @@ public partial class MainWindow : Window
         double vh = ViewportHost.Bounds.Height;
         _fitMode = false;
 
-        if (_rotation % 360 == 0)
-        {
-            // Keep the image point under the cursor stationary: p = center + pan + u * zoom.
-            _panX = pointer.X - vw / 2.0 - (pointer.X - vw / 2.0 - _panX) * (target / old);
-            _panY = pointer.Y - vh / 2.0 - (pointer.Y - vh / 2.0 - _panY) * (target / old);
-        }
-        else
-        {
-            // For rotated views zoom around the image centre to stay predictable.
-            double dx = pointer.X - (vw / 2.0 + _panX);
-            double dy = pointer.Y - (vh / 2.0 + _panY);
-            double ratio = target / old;
-            _panX += dx * (1 - ratio);
-            _panY += dy * (1 - ratio);
-        }
+        // Keep the image point under the cursor stationary: screen = centre + pan + u * zoom (pan lives in screen space,
+        // so the same formula also holds for rotated views; ClampPan in ApplyTransform keeps the image on screen).
+        _panX = pointer.X - vw / 2.0 - (pointer.X - vw / 2.0 - _panX) * (target / old);
+        _panY = pointer.Y - vh / 2.0 - (pointer.Y - vh / 2.0 - _panY) * (target / old);
         _zoom = target;
         ApplyTransform();
     }
@@ -878,13 +1174,25 @@ public partial class MainWindow : Window
         ZoomAt(new Point(ViewportHost.Bounds.Width / 2.0, ViewportHost.Bounds.Height / 2.0), factor);
     }
 
+    private void SetZoomPercent(double zoom)
+    {
+        if (!_hasImage) return;
+        _fitMode = false;
+        double target = Math.Clamp(zoom, 0.02, 32.0);
+        if (Math.Abs(target - _zoom) < 1e-6)
+        {
+            ApplyTransform();
+            return;
+        }
+        ZoomAt(new Point(ViewportHost.Bounds.Width / 2.0, ViewportHost.Bounds.Height / 2.0), target / _zoom);
+    }
+
     private void FitToWindow()
     {
         if (!_hasImage) return;
         _fitMode = true;
         _panX = _panY = 0;
         LayoutImage(resetPan: true);
-        ShowToast("适应窗口");
     }
 
     private void ActualSize()
@@ -894,17 +1202,23 @@ public partial class MainWindow : Window
         _zoom = 1.0;
         _panX = _panY = 0;
         ApplyTransform();
-        ShowToast("100%");
     }
 
     private void RotateView()
     {
         if (!_hasImage) return;
         _rotation = (_rotation + 90) % 360;
-        _fitMode = true;
-        _panX = _panY = 0;
-        LayoutImage(resetPan: true);
-        ShowToast($"顺时针旋转 90°（当前 {_rotation}°）");
+        if (_fitMode)
+        {
+            LayoutImage(resetPan: true);
+        }
+        else
+        {
+            // Keep the point at the viewport centre fixed: rotating the view by +90° rotates the pan vector the same way.
+            (_panX, _panY) = (-_panY, _panX);
+            ApplyTransform();
+        }
+        ShowToast(_rotation == 0 ? "已转回正向（0°）" : $"顺时针旋转 90°（当前 {_rotation}°）");
     }
 
     private void OnWheel(object? sender, PointerWheelEventArgs e)
@@ -948,9 +1262,14 @@ public partial class MainWindow : Window
 
     private void OnViewportPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        e.Pointer.Capture(null);
+        EndPan();
+    }
+
+    private void EndPan()
+    {
         if (!_panning) return;
         _panning = false;
-        e.Pointer.Capture(null);
         ViewportHost.Cursor = Cursor.Default;
     }
 
@@ -966,13 +1285,6 @@ public partial class MainWindow : Window
     // Animation playback (GIF / animated WebP)
     // =====================================================================
 
-    private AnimationData? _animation;
-    private WriteableBitmap? _animBitmap;
-    private DispatcherTimer? _animTimer;
-    private int _animFrame;
-    private int _animLoopsDone;
-    private bool _animPlaying;
-
     private void StartAnimation(AnimationData? anim)
     {
         StopAnimation();
@@ -984,9 +1296,12 @@ public partial class MainWindow : Window
         _animFrame = 0;
         _animLoopsDone = 0;
         _animPlaying = true;
+        _animPaused = false;
+        _animFinished = false;
         _animTimer = new DispatcherTimer();
         _animTimer.Tick += OnAnimTick;
         ScheduleAnimTick();
+        UpdateAnimButton();
     }
 
     private void ScheduleAnimTick()
@@ -1000,16 +1315,20 @@ public partial class MainWindow : Window
     private void OnAnimTick(object? sender, EventArgs e)
     {
         _animTimer?.Stop();
-        if (!_animPlaying || _animation is null || _animBitmap is null) return;
+        if (!_animPlaying || _animPaused || _animation is null || _animBitmap is null) return;
         var frames = _animation.Frames;
         if (frames.Count <= 1) return;
 
         int next = _animFrame + 1;
         if (next >= frames.Count)
         {
+            // LoopCount = total plays (0 = infinite). After the final pass rest on the last frame and offer "重播".
             if (_animation.LoopCount > 0 && _animLoopsDone + 1 >= _animation.LoopCount)
             {
-                _animPlaying = false; // finite loop count reached: rest on the last frame
+                _animPlaying = false;
+                _animFinished = true;
+                UpdateAnimButton();
+                UpdateStatusRight();
                 return;
             }
             next = 0;
@@ -1024,9 +1343,56 @@ public partial class MainWindow : Window
         {
             Log.Warn("动画帧渲染失败: " + ex.Message);
             _animPlaying = false;
+            _animPaused = true;
+            UpdateAnimButton();
+            UpdateStatusRight();
             return;
         }
         ScheduleAnimTick();
+    }
+
+    /// <summary>Space / toolbar button: pause → resume, or restart after a finite animation finished.</summary>
+    private void ToggleAnimationPlayback()
+    {
+        if (_animation is not { IsAnimated: true } anim || _animBitmap is null) return;
+        if (_animFinished)
+        {
+            // Replay from the first frame.
+            _animFinished = false;
+            _animPaused = false;
+            _animLoopsDone = 0;
+            _animFrame = 0;
+            _animPlaying = true;
+            try { BlitFrame(_animBitmap, anim.Frames[0]); }
+            catch (Exception ex) { Log.Warn("动画重播失败: " + ex.Message); }
+            ScheduleAnimTick();
+            ShowToast("重播动图");
+        }
+        else if (_animPaused)
+        {
+            _animPaused = false;
+            _animPlaying = true;
+            ScheduleAnimTick();
+            ShowToast("继续播放");
+        }
+        else
+        {
+            _animPaused = true;
+            _animPlaying = false;
+            _animTimer?.Stop();
+            ShowToast("已暂停动图（空格继续）");
+        }
+        UpdateAnimButton();
+        UpdateStatusRight();
+    }
+
+    private void UpdateAnimButton()
+    {
+        bool animated = _animation is { IsAnimated: true };
+        AnimButton.IsVisible = animated && _hasImage;
+        if (!animated) return;
+        AnimButton.Content = _animFinished ? "↻ 重播" : _animPaused ? "▶ 继续" : "⏸ 暂停";
+        ToolTip.SetTip(AnimButton, _animFinished ? "重播动图 (空格)" : _animPaused ? "继续播放 (空格)" : "暂停动图 (空格)");
     }
 
     private static void BlitFrame(WriteableBitmap target, DecodedPixels px)
@@ -1049,6 +1415,8 @@ public partial class MainWindow : Window
     private void StopAnimation()
     {
         _animPlaying = false;
+        _animPaused = false;
+        _animFinished = false;
         if (_animTimer is not null)
         {
             _animTimer.Stop();
@@ -1059,6 +1427,7 @@ public partial class MainWindow : Window
         _animBitmap = null;
         _animFrame = 0;
         _animLoopsDone = 0;
+        if (AnimButton is not null) UpdateAnimButton();
     }
 
     // =====================================================================
@@ -1105,8 +1474,9 @@ public partial class MainWindow : Window
             if (i >= 0 && i != cur)
             {
                 var p = _navigator.FileAt(i);
-                // Only preload lightweight core formats; extension-pack files (CAD, RAW...) are decoded on demand.
-                if (p is not null && FormatRegistry.Find(p)?.Pack == Packs.Core && !targets.Contains(p, StringComparer.OrdinalIgnoreCase))
+                // Only preload small static core images: extension-pack files (CAD, RAW…), animated GIF/WebP and
+                // huge images (tiled pipeline) are decoded on demand so a preload can never cost hundreds of MB.
+                if (p is not null && ImageLoader.CanPreloadNeighbor(p) && !targets.Contains(p, StringComparer.OrdinalIgnoreCase))
                     targets.Add(p);
             }
         }
@@ -1129,7 +1499,7 @@ public partial class MainWindow : Window
             _ = Task.Run(() =>
             {
                 ImageLoadResult r;
-                try { r = _loader.Load(target, ImageLoader.DefaultMaxDimension); }
+                try { r = _loader.Load(target, ImageLoader.PreloadMaxDimension); }
                 catch { r = ImageLoadResult.Fail("preload failed"); }
                 lock (_cacheGate)
                 {
@@ -1161,10 +1531,18 @@ public partial class MainWindow : Window
             return;
         }
         var path = _currentPath;
-        if (_cadLayouts.Count == 0)
+        if (!_cadLayoutsQueried)
         {
+            // Query the layout list once per file; afterwards an empty list simply means "model space only".
+            LayoutButton.IsEnabled = false;
             try { _cadLayouts = await Task.Run(() => _loader.ListCadLayouts(path)); }
             catch { _cadLayouts = new List<string>(); }
+            finally
+            {
+                _cadLayoutsQueried = true;
+                if (string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase)) UpdateToolbarState();
+                else LayoutButton.IsEnabled = _hasImage;
+            }
             if (!string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase)) return;
         }
 
@@ -1186,25 +1564,32 @@ public partial class MainWindow : Window
         _cadLayout = next;
         var total = _cadLayouts.Count + 1;
         var pos = next is null ? 1 : _cadLayouts.FindIndex(x => string.Equals(x, next, StringComparison.OrdinalIgnoreCase)) + 2;
+        UpdateToolbarState();
         ShowToast(next is null ? $"模型空间（{pos}/{total}）" : $"布局：{next}（{pos}/{total}）");
-        await LoadFileAsync(path, addToRecent: false);
+        await LoadFileAsync(path, addToRecent: false, preserveView: true);
     }
 
     // =====================================================================
     // File operations
     // =====================================================================
 
+    private FilePickerFileType MakeFilter(string name, IEnumerable<string> extensions) => new(name)
+    {
+        Patterns = extensions.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).Select(x => "*" + x).ToArray(),
+    };
+
     private async Task OpenFileDialogAsync()
     {
         var top = TopLevel.GetTopLevel(this);
         if (top?.StorageProvider is null) return;
 
+        string[] ExtsForPack(string pack) => FormatRegistry.AllExtensions.Where(e => FormatRegistry.Find("x" + e)?.Pack == pack).ToArray();
         var filters = new List<FilePickerFileType>
         {
-            new("支持的图片与图纸")
-            {
-                Patterns = FormatRegistry.AllExtensions.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).Select(x => "*" + x).ToArray(),
-            },
+            MakeFilter("所有支持的图片与图纸", FormatRegistry.AllExtensions),
+            MakeFilter("日常图片（JPG / PNG / GIF / WebP / BMP / ICO / SVG）", ExtsForPack(Packs.Core)),
+            MakeFilter("专业格式（TIFF / PSD / HEIC / AVIF / JXL / EXR / RAW…）", ExtsForPack(Packs.Raster)),
+            MakeFilter("CAD 图纸（DWG / DXF）", ExtsForPack(Packs.Cad)),
             FilePickerFileTypes.All,
         };
 
@@ -1212,15 +1597,45 @@ public partial class MainWindow : Window
         if (start is not null && !Directory.Exists(start)) start = null;
         var options = new FilePickerOpenOptions
         {
-            Title = "打开图片或图纸",
-            AllowMultiple = false,
+            Title = "打开图片或图纸（可多选）",
+            AllowMultiple = true,
             FileTypeFilter = filters,
             SuggestedStartLocation = start is not null ? await top.StorageProvider.TryGetFolderFromPathAsync(start) : null,
         };
 
         var files = await top.StorageProvider.OpenFilePickerAsync(options);
-        var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
-        if (!string.IsNullOrEmpty(path)) await LoadFileAsync(path);
+        var paths = files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrEmpty(p)).Select(p => p!).ToList();
+        if (paths.Count > 0) await OpenFilesAsync(paths);
+    }
+
+    /// <summary>Opens one file (folder navigation) or several files (ad-hoc list navigated with ←/→).</summary>
+    private async Task OpenFilesAsync(IReadOnlyList<string> files)
+    {
+        var list = files.Where(File.Exists).ToList();
+        if (list.Count == 0) return;
+        if (list.Count == 1)
+        {
+            _adHocNavigator = false;
+            await LoadFileAsync(list[0]);
+            return;
+        }
+        _navigator = FileNavigator.FromFiles(Path.GetDirectoryName(list[0]) ?? "", list, _settings.SortMode);
+        _adHocNavigator = true;
+        await LoadFileAsync(_navigator.FileAt(0)!);
+    }
+
+    private async Task OpenDirectoryAsync(string dir)
+    {
+        var nav = FileNavigator.Load(dir, _settings.SortMode);
+        if (nav.Count == 0)
+        {
+            ShowToast("这个文件夹里没有支持的图片或图纸");
+            return;
+        }
+        _adHocNavigator = false;
+        _navigator = nav;
+        var first = nav.FileAt(0);
+        if (first is not null) await LoadFileAsync(first);
     }
 
     private async Task OpenFolderDialogAsync()
@@ -1237,57 +1652,76 @@ public partial class MainWindow : Window
         });
         var dir = folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
         if (string.IsNullOrEmpty(dir)) return;
-
-        var nav = FileNavigator.Load(dir, _settings.SortMode);
-        if (nav.Count == 0)
-        {
-            ShowToast("这个文件夹里没有支持的图片或图纸");
-            return;
-        }
-        _navigator = nav;
-        var first = nav.FileAt(0);
-        if (first is not null) await LoadFileAsync(first);
+        await OpenDirectoryAsync(dir);
     }
 
-    private void DeleteCurrent()
+    private async Task DeleteCurrentAsync()
     {
-        if (_currentPath is null || !_hasImage) return;
+        if (_currentPath is null || !_hasImage || _deleting) return;
+        // Guard against key auto-repeat / double activation deleting several files in a row.
+        long now = Environment.TickCount64;
+        if (now - _lastDeleteTicks < 400) return;
+        _lastDeleteTicks = now;
+
         var path = _currentPath;
         var name = Path.GetFileName(path);
+
+        if (_settings.ConfirmDelete)
+        {
+            var (ok, dontAsk) = await Dialogs.ConfirmAsync(this, "移到回收站", $"把「{name}」移到回收站？", "移到回收站", "取消",
+                "文件会进入系统回收站，需要时可以从回收站还原。", "以后不再询问（可在 设置 → 浏览 中重新开启）");
+            if (!ok) return;
+            if (dontAsk)
+            {
+                _settings.ConfirmDelete = false;
+                SaveSettings();
+            }
+        }
+        if (!string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase)) return; // state changed while the dialog was open
+
+        _deleting = true;
         try
         {
-            FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
-            Log.Info("已移到回收站: " + path);
-        }
-        catch (Exception ex)
-        {
-            Log.Warn("删除失败: " + ex.Message);
-            ShowToast("移到回收站失败：" + ex.Message);
-            return;
-        }
-
-        _settings.RecentFiles.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
-        _settingsStore.Save(_settings);
-        ShowToast($"已移到回收站：{name}");
-
-        if (_navigator is not null)
-        {
-            int oldIdx = _navigator.IndexOf(path);
-            _navigator.Remove(path);
-            if (_navigator.Count == 0)
+            try
             {
-                _navigator = null;
-                ShowEmptyState();
+                FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                Log.Info("已移到回收站: " + path);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("删除失败: " + ex.Message);
+                ShowToast("移到回收站失败：" + ex.Message);
                 return;
             }
-            int nextIdx = Math.Clamp(oldIdx, 0, _navigator.Count - 1);
-            var next = _navigator.FileAt(nextIdx)!;
-            _currentPath = null;
-            _ = LoadFileAsync(next);
+
+            _settings.RemoveRecent(path);
+            _settingsStore.Save(_settings);
+            ShowToast($"已移到回收站：{name}（可从回收站还原）");
+
+            if (_navigator is not null)
+            {
+                int oldIdx = _navigator.IndexOf(path);
+                _navigator.Remove(path);
+                if (_navigator.Count == 0)
+                {
+                    _navigator = null;
+                    _adHocNavigator = false;
+                    ShowEmptyState();
+                    return;
+                }
+                int nextIdx = Math.Clamp(oldIdx, 0, _navigator.Count - 1);
+                var next = _navigator.FileAt(nextIdx)!;
+                _currentPath = null;
+                await LoadFileAsync(next);
+            }
+            else
+            {
+                ShowEmptyState();
+            }
         }
-        else
+        finally
         {
-            ShowEmptyState();
+            _deleting = false;
         }
     }
 
@@ -1296,23 +1730,30 @@ public partial class MainWindow : Window
         if (_currentPath is null || !_hasImage) return;
         var oldPath = _currentPath;
         var oldName = Path.GetFileName(oldPath);
-        var newName = await Dialogs.PromptAsync(this, "重命名", "输入新的文件名：", oldName, "只写名称即可；不写扩展名时自动保留 " + Path.GetExtension(oldPath));
+        var newName = await Dialogs.PromptAsync(this, "重命名", "输入新的文件名：", oldName,
+            "只写主名时会自动保留 " + Path.GetExtension(oldPath) + "；按 Enter 确定，Esc 取消。",
+            input => FileNameRules.Validate(input, oldName, out _));
         if (string.IsNullOrWhiteSpace(newName)) return;
 
-        newName = newName.Trim();
-        if (newName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-        {
-            ShowToast("文件名包含非法字符");
-            return;
-        }
-        if (!Path.HasExtension(newName)) newName += Path.GetExtension(oldPath);
+        if (FileNameRules.Validate(newName, oldName, out var normalized) is not null || normalized is null) return;
+        newName = normalized;
 
         var dir = Path.GetDirectoryName(oldPath)!;
         var dest = Path.Combine(dir, newName);
         if (string.Equals(dest, oldPath, StringComparison.OrdinalIgnoreCase)) return;
+
+        if (FileNameRules.ChangesExtension(oldName, newName))
+        {
+            var (ok, _) = await Dialogs.ConfirmAsync(this, "修改扩展名",
+                $"把扩展名从「{Path.GetExtension(oldName)}」改为「{Path.GetExtension(newName)}」？", "仍然重命名", "取消",
+                "LookView 会按新的扩展名识别文件；文件内容不会转换，改成不匹配的扩展名可能导致无法打开。");
+            if (!ok) return;
+            if (!string.Equals(oldPath, _currentPath, StringComparison.OrdinalIgnoreCase)) return;
+        }
+
         if (File.Exists(dest))
         {
-            ShowToast("目标文件已存在");
+            await Dialogs.ShowMessageAsync(this, "重命名失败", "目标文件已存在", $"同一文件夹里已经有「{newName}」。请换一个名字再试。", 440, 220);
             return;
         }
 
@@ -1322,15 +1763,21 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowToast("重命名失败：" + ex.Message);
+            Log.Warn("重命名失败: " + ex.Message);
+            await Dialogs.ShowMessageAsync(this, "重命名失败", "无法重命名文件",
+                $"「{oldName}」→「{newName}」失败：\n{ex.Message}\n\n可能原因：文件正被其他程序占用、目标已存在或没有权限。", 460, 240);
             return;
         }
 
-        _settings.RecentFiles.RemoveAll(p => string.Equals(p, oldPath, StringComparison.OrdinalIgnoreCase));
+        _settings.RemoveRecent(oldPath);
+        _adHocNavigator = false;
         ShowToast("已重命名：" + newName);
         _currentPath = null;
         _navigator = null;
         _loadGeneration++;
+        CancelLoadToken();
+        StopAnimation();
+        ResetTiled();
         MainImage.Source = null;
         MainImage.IsVisible = false;
         _hasImage = false;
@@ -1350,18 +1797,14 @@ public partial class MainWindow : Window
         ShowToast("已复制文件路径");
     }
 
-    private static void OpenFolder(string dir, bool create = false)
+    private void RevealCurrent()
     {
-        try
+        if (_currentPath is null)
         {
-            if (create) Directory.CreateDirectory(dir);
-            if (!Directory.Exists(dir)) return;
-            Process.Start(new ProcessStartInfo("explorer.exe", "\"" + dir + "\"") { UseShellExecute = true });
+            ShowToast("还没有打开图片");
+            return;
         }
-        catch (Exception ex)
-        {
-            Log.Warn("打开目录失败: " + ex.Message);
-        }
+        SystemActions.RevealInExplorer(_currentPath);
     }
 
     // =====================================================================
@@ -1371,18 +1814,26 @@ public partial class MainWindow : Window
     private void UpdateToolbarState()
     {
         bool has = _hasImage;
-        PrevButton.IsEnabled = has;
-        NextButton.IsEnabled = has;
+        // Same rule as the ← / → keys: navigation stays available whenever a list with more than one file exists
+        // (including the error / pack-needed pages, so users can skip past a broken file).
+        bool nav = _navigator is { Count: > 1 };
+        PrevButton.IsEnabled = nav;
+        NextButton.IsEnabled = nav;
         ZoomInButton.IsEnabled = has;
         ZoomOutButton.IsEnabled = has;
         ZoomLabel.IsEnabled = has;
         FitButton.IsEnabled = has;
-        ActualButton.IsEnabled = has;
         RotateButton.IsEnabled = has;
-        LayoutButton.IsEnabled = has && _currentPath is not null && FormatRegistry.Find(_currentPath)?.Pack == Packs.Cad;
+        bool cad = has && _currentPath is not null && FormatRegistry.Find(_currentPath)?.Pack == Packs.Cad;
+        LayoutButton.IsEnabled = cad;
+        LayoutButton.Content = cad ? (_cadLayout is null ? "布局：模型" : $"布局：{_cadLayout}") : "布局";
+        ToolTip.SetTip(LayoutButton, cad
+            ? $"当前：{_cadLayout ?? "模型空间"}。点击切换 模型空间 / 图纸布局 (L)"
+            : "CAD 图纸：切换 模型空间 / 图纸布局 (L)");
         DeleteButton.IsEnabled = has && _currentPath is not null;
         InfoButton.IsEnabled = has;
         FullscreenButton.IsEnabled = has;
+        UpdateAnimButton();
     }
 
     private void UpdateStatus()
@@ -1393,20 +1844,48 @@ public partial class MainWindow : Window
             return;
         }
         if (_navigator is not null && _navigatorIndex >= 0)
+        {
             StatusNav.Text = $"{_navigatorIndex + 1} / {_navigator.Count}";
+            ToolTip.SetTip(StatusNav, $"当前文件夹：{_navigator.Directory}");
+        }
+        else if (_navigator is not null && _navigator.Count > 0)
+        {
+            // The file is open but not part of the browsable list (hidden file, excluded directory, list out of date…).
+            StatusNav.Text = "不在当前列表";
+            ToolTip.SetTip(StatusNav, $"当前文件夹：{_navigator.Directory}（共 {_navigator.Count} 张可浏览）");
+        }
         else
+        {
             StatusNav.Text = "1 / 1";
+            ToolTip.SetTip(StatusNav, _currentPath is not null ? $"当前文件夹：{Path.GetDirectoryName(_currentPath)}" : null);
+        }
 
         StatusCenter.Text = _currentPath is not null ? Path.GetFileName(_currentPath) : "";
-        StatusRight.Text = $"{_imgW} × {_imgH}  ·  {FormatSize(_currentFileSize)}  ·  {Math.Round(_zoom * 100)}%";
+        UpdateStatusRight();
     }
 
     private void UpdateStatusRight()
     {
-        if (!_hasImage) return;
-        var fi = _currentPath is not null ? Path.GetFileName(_currentPath) : "";
-        StatusRight.Text = $"{_imgW} × {_imgH}  ·  {FormatSize(_currentFileSize)}  ·  {Math.Round(_zoom * 100)}%";
-        StatusCenter.Text = fi;
+        if (!_hasImage)
+        {
+            StatusRight.Text = "";
+            return;
+        }
+        var sb = new StringBuilder();
+        sb.Append($"{_imgW} × {_imgH}");
+        if (_currentFileSize > 0) sb.Append($"  ·  {FormatSize(_currentFileSize)}");
+        sb.Append($"  ·  {Math.Round(_zoom * 100)}%");
+        if (_tiled is not null && _tiled.FinestLevelScale > 1.001)
+            sb.Append($"（细节 {100 / _tiled.FinestLevelScale:0}%）");
+        if (_rotation != 0) sb.Append($"  ·  ↻ {_rotation}°");
+        if (_currentPath is not null && FormatRegistry.Find(_currentPath)?.Pack == Packs.Cad)
+            sb.Append($"  ·  布局：{_cadLayout ?? "模型空间"}");
+        if (_animation is { IsAnimated: true } anim)
+        {
+            string state = _animFinished ? "已播完" : _animPaused ? "已暂停" : "播放中";
+            sb.Append($"  ·  动图 {anim.Frames.Count} 帧（{state}）");
+        }
+        StatusRight.Text = sb.ToString();
     }
 
     private void UpdatePinVisual()
@@ -1414,6 +1893,11 @@ public partial class MainWindow : Window
         PinButton.Foreground = Topmost
             ? new SolidColorBrush(Color.Parse("#7BAEFF"))
             : new SolidColorBrush(Color.Parse("#C9CED8"));
+    }
+
+    private void ApplyBadgeVisibility()
+    {
+        RootGrid.Classes.Set("nobadge", !_settings.ShowShortcutBadges);
     }
 
     private void ApplyBackground()
@@ -1471,16 +1955,37 @@ public partial class MainWindow : Window
         catch (Exception ex) { Log.Warn("保存设置失败: " + ex.Message); }
     }
 
+    /// <summary>Re-applies shared settings after they were changed in the settings dialog or quick menu.</summary>
+    private void ApplySettingsChanged()
+    {
+        Topmost = _settings.AlwaysOnTop;
+        UpdatePinVisual();
+        _infoVisible = _settings.ShowInfoPanel;
+        InfoPanel.IsVisible = _hasImage && _infoVisible;
+        ApplyBackground();
+        ApplyBadgeVisibility();
+        UpdateToolbarState();
+        RefreshEmptyPanel();
+        SaveSettings();
+    }
+
     private void ChangeSortMode(SortMode mode)
     {
         if (_settings.SortMode == mode) return;
         _settings.SortMode = mode;
         SaveSettings();
-        var dir = _currentPath is not null ? Path.GetDirectoryName(_currentPath) : null;
-        if (dir is not null && _navigator is not null && string.Equals(_navigator.Directory, dir, StringComparison.OrdinalIgnoreCase))
+        var current = _currentPath;
+        if (_navigator is not null)
         {
-            var current = _currentPath;
-            _navigator = FileNavigator.Load(dir, mode);
+            if (_adHocNavigator)
+            {
+                _navigator = FileNavigator.FromFiles(_navigator.Directory, _navigator.Files.ToList(), mode);
+            }
+            else
+            {
+                var dir = _navigator.Directory;
+                if (Directory.Exists(dir)) _navigator = FileNavigator.Load(dir, mode);
+            }
             _navigatorIndex = current is not null ? _navigator.IndexOf(current) : -1;
             UpdateStatus();
         }
@@ -1545,14 +2050,16 @@ public partial class MainWindow : Window
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     }
 
-    private void Pin_Click(object? sender, RoutedEventArgs e)
+    private void TogglePin(bool showToast = true)
     {
         Topmost = !Topmost;
         _settings.AlwaysOnTop = Topmost;
         UpdatePinVisual();
         SaveSettings();
-        ShowToast(Topmost ? "窗口已置顶" : "已取消置顶");
+        if (showToast) ShowToast(Topmost ? "窗口已置顶（P）" : "已取消置顶（P）");
     }
+
+    private void Pin_Click(object? sender, RoutedEventArgs e) => TogglePin();
 
     private void Min_Click(object? sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
@@ -1572,19 +2079,57 @@ public partial class MainWindow : Window
 
     private void ZoomIn_Click(object? sender, RoutedEventArgs e) => ZoomStep(1.25);
 
-    private void ZoomLabel_Click(object? sender, RoutedEventArgs e) => ActualSize();
+    private void ZoomLabel_Click(object? sender, RoutedEventArgs e)
+    {
+        if (!_hasImage) return;
+        var menu = new MenuFlyout();
+        void Add(string text, Action action)
+        {
+            var mi = new MenuItem { Header = text };
+            mi.Click += (_, _) => action();
+            menu.Items.Add(mi);
+        }
+        Add($"适应窗口 ({Math.Round(Math.Min(1.0, Math.Min(ViewportHost.Bounds.Width / Math.Max(1, _imgW), ViewportHost.Bounds.Height / Math.Max(1, _imgH))) * 100)}%)  [0]", FitToWindow);
+        menu.Items.Add(new Separator());
+        foreach (double p in new[] { 0.25, 0.5, 1.0, 2.0, 4.0, 8.0 })
+        {
+            double target = p;
+            Add(p == 1.0 ? "100% 原始大小  [1]" : $"{p * 100:0}%", () => SetZoomPercent(target));
+        }
+        menu.ShowAt(ZoomLabel);
+    }
 
     private void Fit_Click(object? sender, RoutedEventArgs e) => FitToWindow();
 
-    private void Actual_Click(object? sender, RoutedEventArgs e) => ActualSize();
-
     private void Rotate_Click(object? sender, RoutedEventArgs e) => RotateView();
 
-    private void Delete_Click(object? sender, RoutedEventArgs e) => DeleteCurrent();
+    private void Anim_Click(object? sender, RoutedEventArgs e) => ToggleAnimationPlayback();
+
+    private void Delete_Click(object? sender, RoutedEventArgs e) => _ = DeleteCurrentAsync();
 
     private void Info_Click(object? sender, RoutedEventArgs e) => ToggleInfo();
 
     private void Fullscreen_Click(object? sender, RoutedEventArgs e) => SetFullscreen(!_isFullscreen);
+
+    private void Help_Click(object? sender, RoutedEventArgs e) => _ = ShowShortcutsAsync();
+
+    private void PacksStatus_Click(object? sender, RoutedEventArgs e) => _ = OpenPacksDialogAsync();
+
+    private void ClearRecent_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_settings.ClearRecent())
+        {
+            SaveSettings();
+            RefreshEmptyPanel();
+            ShowToast("已清空「最近打开」记录（不会删除文件）");
+        }
+    }
+
+    private void LoadingCancel_Click(object? sender, RoutedEventArgs e) => CancelLoad();
+
+    private void InfoCopyPath_Click(object? sender, RoutedEventArgs e) => CopyPath();
+
+    private void InfoReveal_Click(object? sender, RoutedEventArgs e) => RevealCurrent();
 
     private void ToggleInfo()
     {
@@ -1598,85 +2143,105 @@ public partial class MainWindow : Window
 
     private void MessageSecondary_Click(object? sender, RoutedEventArgs e) => _messageSecondaryAction?.Invoke();
 
+    private void MessageTertiary_Click(object? sender, RoutedEventArgs e) => _messageTertiaryAction?.Invoke();
+
+    private void MessageHome_Click(object? sender, RoutedEventArgs e) => ShowEmptyState();
+
+    private async Task ShowShortcutsAsync() => await ShortcutsDialog.ShowAsync(this);
+
+    private async Task OpenPacksDialogAsync()
+    {
+        await PacksDialog.ShowAsync(this, _paths);
+        RefreshEmptyPanel();
+        UpdateToolbarState();
+    }
+
+    private async Task OpenIntegrationAsync()
+    {
+        if (!ShellIntegration.IsSupported) return;
+        await IntegrationDialog.ShowAsync(this, _paths);
+    }
+
+    private async Task OpenSettingsDialogAsync()
+    {
+        await SettingsDialog.ShowAsync(this, _paths, _settings, ApplySettingsChanged, ChangeSortMode);
+        ApplySettingsChanged();
+    }
+
+    private static string ShellIntegrationStatusSuffix()
+    {
+        try
+        {
+            if (!ShellIntegration.IsSupported) return "";
+            return new ShellIntegration().IsAnyRegistered ? "（已登记）" : "（未登记）";
+        }
+        catch { return ""; }
+    }
+
+    /// <summary>Compact quick menu for high-frequency toggles; everything else lives in the grouped settings window.</summary>
     private void Settings_Click(object? sender, RoutedEventArgs e)
     {
         var menu = new MenuFlyout();
 
-        void Header(string text) => menu.Items.Add(new MenuItem { Header = text, IsEnabled = false });
-        void Choice(string text, bool selected, Action action)
+        MenuItem Item(string header, Action action, KeyGesture? gesture = null)
         {
-            var mi = new MenuItem { Header = (selected ? "●  " : "○  ") + text };
+            var mi = new MenuItem { Header = header };
+            if (gesture is not null) mi.InputGesture = gesture;
             mi.Click += (_, _) => action();
-            menu.Items.Add(mi);
+            return mi;
         }
-        void Toggle(string text, bool on, Action action)
+        MenuItem CheckItem(string header, bool isChecked, Action action)
         {
-            var mi = new MenuItem { Header = (on ? "☑  " : "☐  ") + text };
+            var mi = new MenuItem { Header = header, ToggleType = MenuItemToggleType.CheckBox, IsChecked = isChecked };
             mi.Click += (_, _) => action();
-            menu.Items.Add(mi);
+            return mi;
+        }
+        MenuItem RadioItem(string header, string group, bool isChecked, Action action)
+        {
+            var mi = new MenuItem { Header = header, ToggleType = MenuItemToggleType.Radio, GroupName = group, IsChecked = isChecked };
+            mi.Click += (_, _) => action();
+            return mi;
         }
 
-        Header("排序方式");
-        Choice("名称（自然排序）", _settings.SortMode == SortMode.Name, () => ChangeSortMode(SortMode.Name));
-        Choice("修改时间", _settings.SortMode == SortMode.Modified, () => ChangeSortMode(SortMode.Modified));
-        Choice("文件大小", _settings.SortMode == SortMode.Size, () => ChangeSortMode(SortMode.Size));
+        menu.Items.Add(Item("全部设置…", () => _ = OpenSettingsDialogAsync(), new KeyGesture(Key.OemComma, KeyModifiers.Control)));
         menu.Items.Add(new Separator());
 
-        Header("浏览");
-        Toggle("循环翻页", _settings.LoopNavigation, () =>
+        var sort = new MenuItem { Header = "排序方式" };
+        sort.Items.Add(RadioItem("名称（自然排序）", "sort", _settings.SortMode == SortMode.Name, () => ChangeSortMode(SortMode.Name)));
+        sort.Items.Add(RadioItem("修改时间", "sort", _settings.SortMode == SortMode.Modified, () => ChangeSortMode(SortMode.Modified)));
+        sort.Items.Add(RadioItem("文件大小", "sort", _settings.SortMode == SortMode.Size, () => ChangeSortMode(SortMode.Size)));
+        menu.Items.Add(sort);
+
+        menu.Items.Add(CheckItem("循环翻页", _settings.LoopNavigation, () =>
         {
             _settings.LoopNavigation = !_settings.LoopNavigation;
             SaveSettings();
             ShowToast("循环翻页：" + (_settings.LoopNavigation ? "开" : "关"));
-        });
-        Toggle("显示信息面板 (I)", _infoVisible, ToggleInfo);
-        Toggle("窗口置顶 (P)", Topmost, () =>
+        }));
+        menu.Items.Add(CheckItem("显示信息面板", _infoVisible, ToggleInfo));
+        menu.Items.Add(CheckItem("窗口置顶", Topmost, () => TogglePin()));
+        menu.Items.Add(CheckItem("删除前确认", _settings.ConfirmDelete, () =>
         {
-            Topmost = !Topmost;
-            _settings.AlwaysOnTop = Topmost;
-            UpdatePinVisual();
+            _settings.ConfirmDelete = !_settings.ConfirmDelete;
             SaveSettings();
-        });
+            ShowToast("删除前确认：" + (_settings.ConfirmDelete ? "开" : "关"));
+        }));
+
+        var bg = new MenuItem { Header = "画布背景" };
+        bg.Items.Add(RadioItem("棋盘格（透明底）", "bg", _settings.BackgroundMode == "checker", () => SetBackgroundMode("checker")));
+        bg.Items.Add(RadioItem("深灰", "bg", _settings.BackgroundMode == "dark", () => SetBackgroundMode("dark")));
+        bg.Items.Add(RadioItem("纯黑", "bg", _settings.BackgroundMode == "black", () => SetBackgroundMode("black")));
+        bg.Items.Add(RadioItem("浅灰", "bg", _settings.BackgroundMode == "light", () => SetBackgroundMode("light")));
+        menu.Items.Add(bg);
         menu.Items.Add(new Separator());
 
-        Header("画布背景");
-        Choice("棋盘格（透明底）", _settings.BackgroundMode == "checker", () => SetBackgroundMode("checker"));
-        Choice("深灰", _settings.BackgroundMode == "dark", () => SetBackgroundMode("dark"));
-        Choice("纯黑", _settings.BackgroundMode == "black", () => SetBackgroundMode("black"));
-        Choice("浅灰", _settings.BackgroundMode == "light", () => SetBackgroundMode("light"));
-        menu.Items.Add(new Separator());
-
-        Header("离线扩展包");
-        menu.Items.Add(new MenuItem
-        {
-            Header = $"专业格式（TIFF / PSD / HEIC / RAW…）：{(_paths.IsPackInstalled(Packs.Raster) ? "已安装" : "未安装")}",
-            IsEnabled = false,
-        });
-        menu.Items.Add(new MenuItem
-        {
-            Header = $"CAD 图纸（DWG / DXF）：{(_paths.IsPackInstalled(Packs.Cad) ? "已安装" : "未安装")}",
-            IsEnabled = false,
-        });
+        menu.Items.Add(Item("离线扩展包管理…", () => _ = OpenPacksDialogAsync()));
         if (ShellIntegration.IsSupported)
-        {
-            var integ = new MenuItem { Header = "文件关联与右键菜单…" };
-            integ.Click += async (_, _) => await IntegrationDialog.ShowAsync(this, _paths);
-            menu.Items.Add(integ);
-        }
-        var openExt = new MenuItem { Header = "打开扩展包目录…" };
-        openExt.Click += (_, _) => OpenFolder(_paths.ExtensionsDir, create: true);
-        menu.Items.Add(openExt);
-        var openData = new MenuItem { Header = "打开配置目录…" };
-        openData.Click += (_, _) => OpenFolder(_paths.DataDir);
-        menu.Items.Add(openData);
+            menu.Items.Add(Item("文件关联与右键菜单…" + ShellIntegrationStatusSuffix(), () => _ = OpenIntegrationAsync()));
+        menu.Items.Add(Item("快捷键与操作帮助", () => _ = ShowShortcutsAsync(), new KeyGesture(Key.F1)));
+        menu.Items.Add(Item("关于 LookView", () => _ = ShowAboutAsync()));
         menu.Items.Add(new Separator());
-
-        var about = new MenuItem { Header = $"关于 LookView {AppInfo.Version} 与快捷键…" };
-        about.Click += async (_, _) => await ShowAboutAsync();
-        menu.Items.Add(about);
-        var exit = new MenuItem { Header = "退出" };
-        exit.Click += (_, _) => Close();
-        menu.Items.Add(exit);
+        menu.Items.Add(Item("退出", Close));
 
         menu.ShowAt(SettingsButton);
     }
@@ -1684,36 +2249,22 @@ public partial class MainWindow : Window
     private async Task ShowAboutAsync()
     {
         string text =
-            "LookView 是一款完全免费、开源、无广告、无会员的本地看图软件。\n" +
-            "核心只保留最常用的轻量解码（JPEG / PNG / GIF / WebP / BMP / ICO / SVG），\n" +
+            "LookView（中文名：专业看图）是一款完全免费、开源、无广告、无会员、不联网的 Windows 看图软件。\n\n" +
+            "内核只保留最常用的轻量解码（JPEG / PNG / GIF / WebP / BMP / ICO / SVG）；\n" +
             "专业格式（TIFF / PSD / HEIC / AVIF / JXL / EXR / RAW）与 CAD 图纸（DWG / DXF）\n" +
-            "通过可选的离线扩展包提供，不联网、不驻留后台、不拖慢启动。\n\n" +
-            "【键盘快捷键】\n" +
-            "← / →        上一张 / 下一张\n" +
-            "Home / End   第一张 / 最后一张\n" +
-            "空格         切换 适应窗口 / 100%\n" +
-            "+ / −       放大 / 缩小\n" +
-            "0            适应窗口\n" +
-            "1            原始大小 100%\n" +
-            "R            顺时针旋转 90°\n" +
-            "L            CAD 图纸：切换 模型空间 / 图纸布局\n" +
-            "I            显示 / 隐藏信息面板\n" +
-            "P            窗口置顶\n" +
-            "F11          全屏（Esc 退出）\n" +
-            "Delete       移到回收站\n" +
-            "F2           重命名\n" +
-            "Ctrl + O     打开文件\n" +
-            "Ctrl + Shift + C   复制文件路径\n\n" +
-            "【鼠标】\n" +
-            "滚轮：以光标为中心缩放\n" +
-            "左键拖动：平移（放大后）\n" +
-            "双击：切换 适应窗口 / 100%\n\n" +
-            "【便携模式】\n" +
-            "在 LookView.exe 同目录放置一个名为 portable.flag 的空文件，\n" +
-            "设置与缓存将保存在程序目录下的 Data 文件夹，不再写入用户目录。\n\n" +
-            "【扩展包目录】\n" + _paths.ExtensionsDir + "\n\n" +
-            $"版本 {AppInfo.Version}  ·  配置目录：{_paths.DataDir}";
-        await Dialogs.ShowMessageAsync(this, "关于 LookView", "LookView " + AppInfo.Version, text, 560, 560);
+            "由可选的离线扩展包提供，不驻留后台、不拖慢启动。\n\n" +
+            "【运行环境】\n" +
+            $"版本      {AppInfo.Version}\n" +
+            $"运行模式  {(_paths.IsPortable ? "便携模式（数据在程序目录 Data\\）" : "标准模式（数据在 %LOCALAPPDATA%\\LookView）")}\n" +
+            $"数据目录  {_paths.DataDir}\n" +
+            $"扩展目录  {_paths.ExtensionsDir}\n" +
+            $"日志文件  {Path.Combine(_paths.LogDir, "lookview.log")}\n\n" +
+            "【开源与许可】\n" +
+            "许可证 GNU GPL-3.0\n" +
+            $"项目主页  {AppInfo.ProjectUrl}\n" +
+            $"发布页面  {AppInfo.ReleasesUrl}\n\n" +
+            "快捷键与操作说明请按 F1 查看。";
+        await Dialogs.ShowMessageAsync(this, "关于 LookView", "LookView " + AppInfo.Version, text, 560, 520);
     }
 
     // =====================================================================
@@ -1722,10 +2273,15 @@ public partial class MainWindow : Window
 
     private void OnKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Source is TextBox) return;
+        var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+        if (e.Source is TextBox || focused is TextBox) return; // text inputs keep all of their keys (renaming, search boxes…)
 
         bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
         bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+
+        // Keyboard / assistive-tech users: Space and Enter must activate a focused button/checkbox/menu item, not be hijacked.
+        bool onControl = focused is Button or MenuItem or ListBoxItem or ComboBox or TabItem;
+        if (onControl && e.Key is Key.Space or Key.Enter) return;
 
         switch (e.Key)
         {
@@ -1735,6 +2291,7 @@ public partial class MainWindow : Window
             case Key.End: GoEdge(false); e.Handled = true; break;
             case Key.O when ctrl: _ = OpenFileDialogAsync(); e.Handled = true; break;
             case Key.C when ctrl && shift: CopyPath(); e.Handled = true; break;
+            case Key.OemComma when ctrl: _ = OpenSettingsDialogAsync(); e.Handled = true; break;
             case Key.OemPlus or Key.Add: ZoomStep(1.25); e.Handled = true; break;
             case Key.OemMinus or Key.Subtract: ZoomStep(1.0 / 1.25); e.Handled = true; break;
             case Key.D0 or Key.NumPad0: FitToWindow(); e.Handled = true; break;
@@ -1742,13 +2299,21 @@ public partial class MainWindow : Window
             case Key.R: RotateView(); e.Handled = true; break;
             case Key.L: _ = CycleCadLayoutAsync(); e.Handled = true; break;
             case Key.I: ToggleInfo(); e.Handled = true; break;
-            case Key.P: Pin_Click(null, new RoutedEventArgs()); e.Handled = true; break;
+            case Key.P: TogglePin(); e.Handled = true; break;
             case Key.F11: SetFullscreen(!_isFullscreen); e.Handled = true; break;
-            case Key.Escape when _isFullscreen: SetFullscreen(false); e.Handled = true; break;
-            case Key.Delete: DeleteCurrent(); e.Handled = true; break;
+            case Key.F1: _ = ShowShortcutsAsync(); e.Handled = true; break;
+            case Key.OemQuestion when shift: _ = ShowShortcutsAsync(); e.Handled = true; break;
+            case Key.Escape:
+                if (_isFullscreen) SetFullscreen(false);
+                else if (LoadingPanel.IsVisible) CancelLoad();
+                else if (MessagePanel.IsVisible) ShowEmptyState();
+                e.Handled = true;
+                break;
+            case Key.Delete: _ = DeleteCurrentAsync(); e.Handled = true; break;
             case Key.F2: _ = RenameCurrentAsync(); e.Handled = true; break;
             case Key.Space:
-                if (_hasImage)
+                if (_animation is { IsAnimated: true }) ToggleAnimationPlayback();
+                else if (_hasImage)
                 {
                     if (_fitMode) ActualSize();
                     else FitToWindow();
@@ -1760,42 +2325,58 @@ public partial class MainWindow : Window
 
     private void OnDragOver(object? sender, DragEventArgs e)
     {
-        e.DragEffects = e.Data.Contains(DataFormats.Files) ? DragDropEffects.Copy : DragDropEffects.None;
+        bool ok = e.Data.Contains(DataFormats.Files);
+        e.DragEffects = ok ? DragDropEffects.Copy : DragDropEffects.None;
+        DropOverlay.IsVisible = ok;
         e.Handled = true;
     }
 
-    private void OnDrop(object? sender, DragEventArgs e)
+    private void OnDragLeave(object? sender, DragEventArgs e)
     {
+        DropOverlay.IsVisible = false;
+    }
+
+    private async void OnDrop(object? sender, DragEventArgs e)
+    {
+        DropOverlay.IsVisible = false;
         var items = e.Data.GetFiles();
         if (items is null) return;
 
-        string? file = null;
+        var known = new List<string>();
         string? dir = null;
+        int ignored = 0;
         foreach (var item in items)
         {
             var p = item.TryGetLocalPath();
             if (string.IsNullOrEmpty(p)) continue;
             if (Directory.Exists(p)) { dir ??= p; }
-            else if (File.Exists(p)) { file ??= p; }
+            else if (File.Exists(p))
+            {
+                if (FormatRegistry.IsKnown(p)) known.Add(p);
+                else ignored++;
+            }
         }
 
-        if (file is not null)
+        try
         {
-            _ = LoadFileAsync(file);
-        }
-        else if (dir is not null)
-        {
-            var nav = FileNavigator.Load(dir, _settings.SortMode);
-            var first = nav.FileAt(0);
-            if (first is not null)
+            if (known.Count > 0)
             {
-                _navigator = nav;
-                _ = LoadFileAsync(first);
+                if (ignored > 0) ShowToast($"已忽略 {ignored} 个不支持的格式");
+                await OpenFilesAsync(known);
+            }
+            else if (dir is not null)
+            {
+                await OpenDirectoryAsync(dir);
             }
             else
             {
-                ShowToast("这个文件夹里没有支持的图片或图纸");
+                ShowToast(ignored > 0 ? "拖入的文件不是 LookView 支持的图片或图纸" : "没有找到可打开的文件");
             }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("拖放打开失败: " + ex.Message);
+            ShowToast("拖放打开失败：" + ex.Message);
         }
         e.Handled = true;
     }

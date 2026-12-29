@@ -22,8 +22,63 @@
       <Setter Property="Background" Value="#313845" />
     </Style>
     <Style Selector="Button.tool.zoom">
-      <Setter Property="MinWidth" Value="58" />
+      <Setter Property="MinWidth" Value="72" />
       <Setter Property="FontSize" Value="12.5" />
+    </Style>
+
+    <!-- 工具栏按钮上的快捷键徽标（可在设置中关闭） -->
+    <Style Selector="Border.key">
+      <Setter Property="Background" Value="#1B212B" />
+      <Setter Property="BorderBrush" Value="#2B3342" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="Padding" Value="4,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.key TextBlock">
+      <Setter Property="FontSize" Value="10" />
+      <Setter Property="Foreground" Value="#7F8B9E" />
+      <Setter Property="FontFamily" Value="Consolas, Microsoft YaHei UI, Segoe UI" />
+    </Style>
+    <Style Selector="Grid.nobadge Border.key">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+
+    <!-- 链接样式按钮（文字按钮） -->
+    <Style Selector="Button.link">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="#7BAEFF" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="8,4" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.link:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#1C2634" />
+    </Style>
+
+    <!-- 最近打开条目旁的小按钮（定位 / 移除） -->
+    <Style Selector="Button.mini">
+      <Setter Property="Background" Value="#14171D" />
+      <Setter Property="Foreground" Value="#8E97A6" />
+      <Setter Property="BorderBrush" Value="#232831" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Width" Value="36" />
+      <Setter Property="Height" Value="36" />
+      <Setter Property="CornerRadius" Value="7" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.mini:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#252B36" />
+      <Setter Property="Foreground" Value="#E7E9EE" />
     </Style>
 
     <Style Selector="Button.chrome">
@@ -43,6 +98,7 @@
     </Style>
     <Style Selector="Button.chrome.close:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="#D83B3B" />
+      <Setter Property="Foreground" Value="#FFFFFF" />
     </Style>
 
     <Style Selector="Button.primary">
@@ -57,6 +113,10 @@
     <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="#548DF5" />
       <Setter Property="Foreground" Value="#FFFFFF" />
+    </Style>
+    <Style Selector="Button.primary:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#2C3B57" />
+      <Setter Property="Foreground" Value="#8FA0BC" />
     </Style>
 
     <Style Selector="Button.secondary">
@@ -80,7 +140,7 @@
       <Setter Property="Padding" Value="14,9" />
       <Setter Property="CornerRadius" Value="7" />
       <Setter Property="FontSize" Value="12.5" />
-      <Setter Property="Width" Value="460" />
+      <Setter Property="Width" Value="392" />
       <Setter Property="HorizontalContentAlignment" Value="Left" />
     </Style>
     <Style Selector="Button.recent:pointerover /template/ ContentPresenter#PART_ContentPresenter">
@@ -95,7 +155,7 @@
       <Setter Property="CornerRadius" Value="5" />
       <Setter Property="FontSize" Value="11.5" />
       <Setter Property="Padding" Value="8,5" />
-      <Setter Property="ShowDelay" Value="500" />
+      <Setter Property="ShowDelay" Value="450" />
     </Style>
   </Application.Styles>
 </Application>
