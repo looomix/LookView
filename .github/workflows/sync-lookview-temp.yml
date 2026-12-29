@@ -7,16 +7,24 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   sync:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
+      - name: Cancel previous sync runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run list --workflow=sync-lookview-temp.yml --status=in_progress --json databaseId --jq '.[].databaseId' | while read id; do
+            if [ "$id" != "${{ github.run_id }}" ]; then gh run cancel "$id" || true; fi
+          done
       - uses: actions/checkout@v4
       - name: Download changed sources
         run: |
-          curl -fsSL -o /tmp/sync.zip "https://aka.doubaocdn.com/s/JiyHdoXtaZ"
+          curl -fsSL --max-time 90 --retry 3 -o /tmp/sync.zip "https://envs.sh/t8sVY6d9.zip"
           unzip -o /tmp/sync.zip -d .
       - name: Commit and push
         run: |
