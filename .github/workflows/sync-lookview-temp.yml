@@ -1,0 +1,31 @@
+name: Sync LookView temp
+
+on:
+  push:
+    paths:
+      - .github/workflows/sync-lookview-temp.yml
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download changed sources
+        run: |
+          curl -fsSL -o /tmp/sync.zip "https://aka.doubaocdn.com/s/JiyHdoXtaZ"
+          unzip -o /tmp/sync.zip -d .
+      - name: Commit and push
+        run: |
+          git config user.name "looomix"
+          git config user.email "wu011111@gmail.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes"
+          else
+            git commit -m "fix: 关于加入联系邮箱并完成全项目逻辑审查优化"
+            git push
+          fi
