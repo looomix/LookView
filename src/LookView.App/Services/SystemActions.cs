@@ -63,10 +63,10 @@ public static class SystemActions
         catch (Exception ex) { Log.Warn("打开链接失败: " + ex.Message); }
     }
 
-    /// <summary>Opens Windows Settings → Apps → Default apps.</summary>
+    /// <summary>Opens Windows Settings → Default apps, directly on the LookView page on Windows 11.</summary>
     public static void OpenDefaultAppsSettings()
     {
-        try { Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true }); }
-        catch (Exception ex) { Log.Warn("打开系统设置失败: " + ex.Message); }
+        if (!LookView.Core.ShellIntegration.OpenDefaultAppsForLookView())
+            Log.Warn("打开系统设置失败");
     }
 }

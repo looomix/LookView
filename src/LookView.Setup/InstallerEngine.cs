@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32;
+using LookView.Core;
 
 namespace LookView.Setup;
 
@@ -180,7 +181,7 @@ public sealed class InstallerEngine
         }
     }
 
-    public async Task InstallAsync(string installDir, bool desktopShortcut, IProgress<InstallProgress>? progress, CancellationToken ct)
+    public async Task InstallAsync(string installDir, bool desktopShortcut, bool associateImages, IProgress<InstallProgress>? progress, CancellationToken ct)
     {
         if (IsLookViewRunning())
             throw new InvalidOperationException("检测到 LookView 正在运行。请先关闭所有 LookView 窗口，再重新安装。");
@@ -214,7 +215,7 @@ public sealed class InstallerEngine
 
         try
         {
-            await InstallCoreAsync(root, isExistingInstall, desktopShortcut, selfPath, targetExe, targetUninstall, needCopySelf, commonRoot, files, totalBytes, reporter, ct).ConfigureAwait(false);
+            await InstallCoreAsync(root, isExistingInstall, desktopShortcut, associateImages, selfPath, targetExe, targetUninstall, needCopySelf, commonRoot, files, totalBytes, reporter, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -229,7 +230,7 @@ public sealed class InstallerEngine
     }
 
     private static async Task InstallCoreAsync(
-        string root, bool isExistingInstall, bool desktopShortcut, string selfPath,
+        string root, bool isExistingInstall, bool desktopShortcut, bool associateImages, string selfPath,
         string targetExe, string targetUninstall, bool needCopySelf,
         string? commonRoot, List<ZipArchiveEntry> files, long totalBytes, Reporter reporter, CancellationToken ct)
     {
@@ -358,6 +359,26 @@ public sealed class InstallerEngine
         ct.ThrowIfCancellationRequested();
         reporter.Report(2, "写入系统集成", "登记卸载信息…", 0.96, force: true);
         WriteUninstallRegistration(root, targetExe, targetUninstall, totalBytes);
+
+        // 图片文件关联与图标：所有写入均在 HKCU，无需管理员权限。
+        // 保留用户在设置中已有的 CAD / 右键菜单选择；raster 扩展包随完整安装包一起提供时默认登记图片专业格式。
+        if (associateImages)
+        {
+            ct.ThrowIfCancellationRequested();
+            reporter.Report(2, "写入系统集成", "登记图片打开方式与图标…", 0.98, force: true);
+            try
+            {
+                var shell = new ShellIntegration(targetExe);
+                bool raster = Directory.Exists(Path.Combine(root, "extensions", "Raster"));
+                bool keepCad = Directory.Exists(Path.Combine(root, "extensions", "Cad")) && shell.IsGroupRegistered(Packs.Cad);
+                bool keepMenu = shell.IsContextMenuRegistered;
+                shell.Apply(images: true, raster: raster, cad: keepCad, contextMenu: keepMenu);
+            }
+            catch
+            {
+                // 关联登记失败不破坏主程序安装；用户仍可在应用内「文件关联与右键菜单」中重试。
+            }
+        }
     }
 
     public async Task UninstallAsync(string installDir, bool removeUserData, IProgress<UninstallProgress>? progress, CancellationToken ct)
@@ -451,9 +472,17 @@ public sealed class InstallerEngine
         }
 
         ct.ThrowIfCancellationRequested();
-        Report(0.88, 2, "清理登记", "移除快捷方式与卸载登记…", force: true);
+        Report(0.88, 2, "清理登记", "移除快捷方式、文件关联与卸载登记…", force: true);
         ShortcutHelper.TryDeleteShortcut(ShortcutHelper.StartMenuShortcutPath);
         ShortcutHelper.TryDeleteShortcut(ShortcutHelper.DesktopShortcutPath);
+        try
+        {
+            new ShellIntegration(Path.Combine(root, AppExeName)).UnregisterAll();
+        }
+        catch (Exception ex)
+        {
+            failures.Add($"文件关联清理（{ex.Message}）");
+        }
         try
         {
             Registry.CurrentUser.DeleteSubKeyTree(UninstallRegSubKey, throwOnMissingSubKey: false);
@@ -487,7 +516,7 @@ public sealed class InstallerEngine
         key.SetValue("DisplayName", DisplayName, RegistryValueKind.String);
         key.SetValue("DisplayVersion", AppVersion, RegistryValueKind.String);
         key.SetValue("Publisher", Publisher, RegistryValueKind.String);
-        key.SetValue("DisplayIcon", exePath + ",0", RegistryValueKind.String);
+        key.SetValue("DisplayIcon", "\"" + exePath + "\",0", RegistryValueKind.String);
         key.SetValue("InstallLocation", root, RegistryValueKind.String);
         key.SetValue("UninstallString", $"\"{uninstallExePath}\" --uninstall", RegistryValueKind.String);
         key.SetValue("NoModify", 1, RegistryValueKind.DWord);

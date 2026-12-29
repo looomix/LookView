@@ -12,6 +12,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using LookView.Core;
 using LookView.Setup.Controls;
 using Microsoft.Win32;
 
@@ -40,6 +41,7 @@ public partial class MainWindow : Window
     private double _displayed;
     private PayloadStats? _stats;
     private bool _cancelRequested;
+    private bool _associateImages;
 
     public MainWindow() : this(false)
     {
@@ -100,11 +102,12 @@ public partial class MainWindow : Window
     {
         _uninstallDir = ResolveUninstallDir();
         HeadlineText.Text = "卸载 LookView";
-        SubText.Text = "将移除 LookView 的程序文件、快捷方式与卸载登记，默认保留你的设置与浏览记录。";
+        SubText.Text = "将移除 LookView 的程序文件、快捷方式、文件关联与卸载登记，默认保留你的设置与浏览记录。";
         DestinationLabel.Text = "卸载位置";
         DestText.Text = _uninstallDir;
         ChangeDirButton.IsVisible = false;
         DesktopShortcutBox.IsVisible = false;
+        AssociateImagesBox.IsVisible = false;
         LaunchAfterBox.IsVisible = false;
         RemoveDataBox.IsVisible = true;
         ProgressLine.Labels = UninstallSteps;
@@ -113,7 +116,7 @@ public partial class MainWindow : Window
 
         bool exists = SafeFileExists(Path.Combine(_uninstallDir, "LookView.exe"));
         DestHint.Text = exists
-            ? "程序目录、开始菜单与桌面快捷方式将被移除"
+            ? "程序目录、快捷方式、文件关联与卸载登记将被移除"
             : "未找到已安装的 LookView，可能已被移除。";
         ApplyReadyUi();
     }
@@ -375,6 +378,12 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OpenDefaultApps_Click(object? sender, RoutedEventArgs e)
+    {
+        if (!ShellIntegration.OpenDefaultAppsForLookView())
+            ShowErrorOnDetail("无法打开 Windows 默认应用设置，请在「设置 → 应用 → 默认应用」中手动选择 LookView。");
+    }
+
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
@@ -429,7 +438,10 @@ public partial class MainWindow : Window
         {
             var progress = new CallbackProgress<InstallProgress>(OnInstallProgress);
             bool desktopShortcut = DesktopShortcutBox.IsChecked == true;
-            await Task.Run(() => _engine.InstallAsync(_installDir, desktopShortcut, progress, _cts.Token));
+            bool associateImages = AssociateImagesBox.IsChecked == true;
+            bool launchAfter = LaunchAfterBox.IsChecked == true;
+            _associateImages = associateImages;
+            await Task.Run(() => _engine.InstallAsync(_installDir, desktopShortcut, associateImages, progress, _cts.Token));
 
             _phase = Phase.Done;
             _target = 1;
@@ -448,6 +460,15 @@ public partial class MainWindow : Window
             ProgressLine.Progress = 1;
             PercentText.Text = "100";
             ApplyDoneUi();
+
+            // Windows 11 禁止程序静默改写默认打开方式（UserChoice 受 UCPD 保护），
+            // 因此登记完图标/打开方式后，直接打开系统官方「默认应用」页面让用户一键确认。
+            if (associateImages)
+                ShellIntegration.OpenDefaultAppsForLookView();
+
+            // 勾选「安装完成后启动」时，安装完成后直接启动主程序并关闭安装窗口。
+            if (launchAfter && TryLaunchApp())
+                Close();
         }
         catch (OperationCanceledException)
         {
@@ -601,9 +622,11 @@ public partial class MainWindow : Window
         SecondaryButton.IsEnabled = true;
         ChangeDirButton.IsEnabled = !_uninstallMode;
         DesktopShortcutBox.IsEnabled = true;
+        AssociateImagesBox.IsEnabled = true;
         LaunchAfterBox.IsEnabled = true;
         RemoveDataBox.IsEnabled = true;
         OptionsPanel.IsVisible = true;
+        OpenDefaultAppsButton.IsVisible = false;
         OpenFolderButton.IsVisible = false;
         FootNote.IsVisible = true;
         ToolTip.SetTip(DetailText, null);
@@ -628,8 +651,10 @@ public partial class MainWindow : Window
         SecondaryButton.IsEnabled = true;
         ChangeDirButton.IsEnabled = false;
         DesktopShortcutBox.IsEnabled = false;
+        AssociateImagesBox.IsEnabled = false;
         LaunchAfterBox.IsEnabled = false;
         RemoveDataBox.IsEnabled = false;
+        OpenDefaultAppsButton.IsVisible = false;
         OpenFolderButton.IsVisible = false;
         FootNote.IsVisible = true;
     }
@@ -643,9 +668,11 @@ public partial class MainWindow : Window
         SecondaryButton.IsEnabled = true;
         ChangeDirButton.IsEnabled = !_uninstallMode && _phase == Phase.Error;
         DesktopShortcutBox.IsEnabled = true;
+        AssociateImagesBox.IsEnabled = true;
         LaunchAfterBox.IsEnabled = true;
         RemoveDataBox.IsEnabled = true;
         OptionsPanel.IsVisible = true;
+        OpenDefaultAppsButton.IsVisible = false;
         OpenFolderButton.IsVisible = false;
         FootNote.IsVisible = true;
     }
@@ -653,10 +680,13 @@ public partial class MainWindow : Window
     private void ApplyDoneUi()
     {
         HeadlineText.Text = "安装完成";
-        SubText.Text = "LookView 已安装到你的电脑。双击任意图片或 CAD 图纸即可开始使用。";
+        SubText.Text = _associateImages
+            ? "LookView 已安装，图片图标已生效。Windows 不允许程序直接修改默认应用，请在已打开的「默认应用」页面点选图片类型（如 .jpg），选择 LookView 并设为默认。"
+            : "LookView 已安装到你的电脑。双击任意图片或 CAD 图纸即可开始使用。";
         DestHint.Text = $"已安装 v{InstallerEngine.AppVersion} · 可在 Windows「设置 → 应用」中随时卸载";
         ChangeDirButton.IsEnabled = false;
         OptionsPanel.IsVisible = false;
+        OpenDefaultAppsButton.IsVisible = _associateImages;
         OpenFolderButton.IsVisible = true;
         FootNote.IsVisible = false;
         SecondaryButton.Content = "完成";
@@ -676,6 +706,7 @@ public partial class MainWindow : Window
         DestHint.Text = removedUserData ? "已一并删除设置、缓存与日志" : "设置、缓存与日志已保留";
         ChangeDirButton.IsEnabled = false;
         OptionsPanel.IsVisible = false;
+        OpenDefaultAppsButton.IsVisible = false;
         OpenFolderButton.IsVisible = false;
         FootNote.IsVisible = false;
         SecondaryButton.Content = "完成";

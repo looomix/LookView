@@ -103,4 +103,46 @@ public class ShellIntegrationSpecTests
         Assert.Equal("LookView", ShellIntegrationSpec.ContextMenuVerb);
         Assert.EndsWith("\\" + ShellIntegrationSpec.ContextMenuVerb, ShellIntegrationSpec.ContextMenuKey);
     }
+
+    [Fact]
+    public void IconSpec_QuotesPathsWithSpaces()
+    {
+        Assert.Equal(
+            "\"C:\\Program Files\\LookView\\LookView.exe\",0",
+            ShellIntegrationSpec.IconSpec(@"C:\Program Files\LookView\LookView.exe"));
+    }
+
+    [Fact]
+    public void Capabilities_UsePerUserSettingsRegistration()
+    {
+        Assert.Equal(@"Software\LookView\Capabilities", ShellIntegrationSpec.CapabilitiesKey);
+        Assert.Equal(@"Software\LookView\Capabilities\FileAssociations", ShellIntegrationSpec.CapabilitiesFileAssociationsKey);
+        Assert.Equal(@"Software\RegisteredApplications", ShellIntegrationSpec.RegisteredApplicationsKey);
+        Assert.Equal(@"Software\LookView\Capabilities", ShellIntegrationSpec.CapabilitiesPath);
+        Assert.Equal("ms-settings:defaultapps?registeredAppUser=LookView", ShellIntegrationSpec.DefaultAppsSettingsUri);
+    }
+
+    [Fact]
+    public void UserChoiceHash_MatchesWindowsStoredValue()
+    {
+        // Vector captured from the current user's real .jpg UserChoice key on Windows 11 26H2.
+        string hash = ShellIntegration.ComputeUserChoiceHash(
+            ".jpg",
+            "S-1-5-21-3992431903-2888756033-556318821-1001",
+            "AppX4mntx4h978m1v9gtzv0ewksfd6pmwsre",
+            new DateTime(2026, 12, 10, 9, 38, 45, 496, DateTimeKind.Utc).AddTicks(3488));
+        Assert.Equal("12ZWgn6c+Y0=", hash);
+    }
+
+    [Fact]
+    public void UserChoiceHash_IsStableWithinTheSameMinute()
+    {
+        var sid = "S-1-5-21-3992431903-2888756033-556318821-1001";
+        var a = ShellIntegration.ComputeUserChoiceHash(".png", sid, "AppX4mntx4h978m1v9gtzv0ewksfd6pmwsre",
+            new DateTime(2026, 12, 10, 9, 38, 1, DateTimeKind.Utc));
+        var b = ShellIntegration.ComputeUserChoiceHash(".png", sid, "AppX4mntx4h978m1v9gtzv0ewksfd6pmwsre",
+            new DateTime(2026, 12, 10, 9, 38, 59, DateTimeKind.Utc));
+        Assert.Equal(a, b);
+        Assert.Equal(12, a.Length);
+    }
 }

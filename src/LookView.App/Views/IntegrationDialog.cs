@@ -79,7 +79,7 @@ internal static class IntegrationDialog
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0), Spacing = 8 };
 
         var defaultBtn = new Button { Content = "打开「默认应用」设置", Classes = { "secondary" }, Padding = new Thickness(12, 7), FontSize = 12.5 };
-        ToolTip.SetTip(defaultBtn, "打开 Windows 设置 → 应用 → 默认应用，可为图片 / DWG / DXF 选择 LookView 作为默认程序");
+        ToolTip.SetTip(defaultBtn, "打开 Windows 设置 → 应用 → 默认应用中的 LookView 页面，可为图片 / DWG / DXF 选择 LookView 作为默认程序");
         defaultBtn.Click += (_, _) => SystemActions.OpenDefaultAppsSettings();
 
         var removeBtn = new Button { Content = "全部移除", Classes = { "secondary" } };
