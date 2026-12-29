@@ -53,7 +53,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: LookView-win-x64
-          path: dist/LookView-*.zip
+          path: |
+            dist/LookView-*.zip
+            dist/LookView-Setup-*.exe
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -64,7 +66,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           $tag = "${{ github.ref_name }}"
-          $files = Get-ChildItem dist -Filter 'LookView-*.zip' | ForEach-Object { $_.FullName }
+          $files = Get-ChildItem dist -File | Where-Object { $_.Name -like 'LookView-*.zip' -or $_.Name -like 'LookView-Setup-*.exe' } | ForEach-Object { $_.FullName }
           if (-not $files) { throw "no release assets in dist" }
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
