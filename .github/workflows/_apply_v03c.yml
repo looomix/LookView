@@ -1,0 +1,32 @@
+name: apply-v03c
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+  actions: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply fix and re-tag v0.3.0
+        run: |
+          set -e
+          curl -fsSL -o /tmp/fix.zip "https://aka.doubaocdn.com/s/NUasV2FzrQ"
+          unzip -o /tmp/fix.zip -d .
+          rm -f .github/workflows/_apply_v03c.yml
+          git checkout -B main
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "v0.3.0 真机修复：窄窗口隐藏工具栏操作提示，最大化/宽屏重新显示 [applied]"
+          git push origin main
+          git tag -f -a v0.3.0 -m "LookView v0.3.0"
+          git push -f origin v0.3.0
+      - name: Dispatch windows-release for v0.3.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run windows-release.yml --ref v0.3.0
