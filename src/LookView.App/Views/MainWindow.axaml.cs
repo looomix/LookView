@@ -130,6 +130,7 @@ public partial class MainWindow : Window
 
         Opened += OnOpened;
         Closing += OnClosing;
+        SizeChanged += (_, _) => UpdateToolbarHint();
 
         ViewportHost.SizeChanged += (_, _) =>
         {
@@ -149,8 +150,16 @@ public partial class MainWindow : Window
     // Startup / shutdown
     // =====================================================================
 
+    /// <summary>窗口较窄时隐藏工具栏右侧的操作提示，优先保证“帮助 / 设置”等所有按钮完整可见。</summary>
+    private void UpdateToolbarHint()
+    {
+        try { ToolbarHint.IsVisible = Bounds.Width >= 1600; }
+        catch { /* 布局尚未就绪时忽略 */ }
+    }
+
     private void OnOpened(object? sender, EventArgs e)
     {
+        UpdateToolbarHint();
         // Never open larger than the current screen's work area (e.g. first run on a 1366x768 laptop).
         try
         {
@@ -1822,6 +1831,7 @@ public partial class MainWindow : Window
         ZoomInButton.IsEnabled = has;
         ZoomOutButton.IsEnabled = has;
         ZoomLabel.IsEnabled = has;
+        if (!has) ZoomLabel.Content = "100% ▾";
         FitButton.IsEnabled = has;
         RotateButton.IsEnabled = has;
         bool cad = has && _currentPath is not null && FormatRegistry.Find(_currentPath)?.Pack == Packs.Cad;
