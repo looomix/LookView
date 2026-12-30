@@ -60,7 +60,8 @@ internal static class Program
 
         using var instance = SingleInstance.Acquire(args,
             path => Dispatcher.UIThread.Post(() => App.NotifyExternalOpen(path)),
-            () => Dispatcher.UIThread.Post(() => App.NotifyExternalActivate()));
+            () => Dispatcher.UIThread.Post(() => App.NotifyExternalActivate()),
+            code => Dispatcher.UIThread.Post(() => App.NotifyExternalLanguage(code)));
         if (!instance.IsPrimary)
         {
             if (instance.Forwarded)

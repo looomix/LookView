@@ -139,6 +139,10 @@ public class InstallerTests
         string fromRoot = InstallerEngine.ResolveInstallDirectory(driveRoot!);
         Assert.Equal(InstallerEngine.NormalizeDirectory(Path.Combine(driveRoot!, "LookView")), fromRoot);
 
+        // 空盘根目录（根目录本身没有任何文件）也必须解析为 <盘符>:\LookView，而不是落到根目录再校验失败
+        Assert.Equal(InstallerEngine.NormalizeDirectory(Path.Combine(@"Z:\", "LookView")),
+            InstallerEngine.ResolveInstallDirectory(@"Z:\"));
+
         string temp = Path.Combine(Path.GetTempPath(), "lv-resolve-test-" + Guid.NewGuid().ToString("N"));
         try
         {

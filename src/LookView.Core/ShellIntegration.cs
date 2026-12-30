@@ -93,7 +93,7 @@ public class ShellIntegration
         }
         catch (Exception ex) when (ex is not PlatformNotSupportedException)
         {
-            throw new InvalidOperationException("写入注册表失败：" + ex.Message, ex);
+            throw new InvalidOperationException(Loc.F("shell.err.write", ex.Message), ex);
         }
     }
 
@@ -113,13 +113,13 @@ public class ShellIntegration
         }
         catch (Exception ex) when (ex is not PlatformNotSupportedException)
         {
-            throw new InvalidOperationException("移除注册表项失败：" + ex.Message, ex);
+            throw new InvalidOperationException(Loc.F("shell.err.remove", ex.Message), ex);
         }
     }
 
     private static void EnsureSupported()
     {
-        if (!IsSupported) throw new PlatformNotSupportedException("文件关联与右键菜单仅支持 Windows");
+        if (!IsSupported) throw new PlatformNotSupportedException(Loc.T("shell.err.windows_only"));
     }
 
     // ------------------------------------------------------------------ packs (ProgID + per-extension entries)

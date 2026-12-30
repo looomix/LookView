@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
+using LookView.Core;
 
 namespace LookView.Imaging;
 
@@ -109,17 +110,17 @@ public static class ExifReader
                     list.Add(new ExifEntry(label, fmt is null ? v : fmt(v)));
             }
 
-            Add(raw, 0x010F, "相机品牌");
-            Add(raw, 0x0110, "相机型号");
-            Add(exif, 0xA434, "镜头");
-            Add(exif, 0x829A, "快门", v => TryNumber(v, out var t) ? (t > 0 && t < 1 ? $"1/{Math.Round(1 / t)} s" : $"{t:0.##} s") : v);
-            Add(exif, 0x829D, "光圈", v => TryNumber(v, out var n) ? $"f/{n:0.#}" : v);
+            Add(raw, 0x010F, Loc.T("exif.camera_brand"));
+            Add(raw, 0x0110, Loc.T("exif.camera_model"));
+            Add(exif, 0xA434, Loc.T("exif.lens"));
+            Add(exif, 0x829A, Loc.T("exif.shutter"), v => TryNumber(v, out var t) ? (t > 0 && t < 1 ? $"1/{Math.Round(1 / t)} s" : $"{t:0.##} s") : v);
+            Add(exif, 0x829D, Loc.T("exif.aperture"), v => TryNumber(v, out var n) ? $"f/{n:0.#}" : v);
             Add(exif, 0x8827, "ISO", v => v.StartsWith("ISO", StringComparison.OrdinalIgnoreCase) ? v : "ISO " + v);
-            Add(exif, 0x920A, "焦距", v => TryNumber(v, out var f) ? $"{f:0.#} mm" : v);
-            Add(exif, 0x9003, "拍摄时间");
-            Add(raw, 0x0132, "文件时间");
-            Add(raw, 0x0131, "处理软件");
-            Add(exif, 0xA001, "色彩空间", v => v == "1" ? "sRGB" : v == "65535" ? "未标记" : v);
+            Add(exif, 0x920A, Loc.T("exif.focal"), v => TryNumber(v, out var f) ? $"{f:0.#} mm" : v);
+            Add(exif, 0x9003, Loc.T("exif.taken"));
+            Add(raw, 0x0132, Loc.T("exif.file_time"));
+            Add(raw, 0x0131, Loc.T("exif.software"));
+            Add(exif, 0xA001, Loc.T("exif.color_space"), v => v == "1" ? "sRGB" : v == "65535" ? Loc.T("exif.unmarked") : v);
             return list;
         }
 

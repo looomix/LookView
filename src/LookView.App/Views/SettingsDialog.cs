@@ -37,10 +37,8 @@ internal static class SettingsDialog
         for (int i = 0; i < Loc.Languages.Count; i++)
             if (Loc.Languages[i].Code == Loc.CurrentCode) { curIdx = i; break; }
         langCombo.SelectedIndex = curIdx;
-        bool loadingLang = true;
         langCombo.SelectionChanged += async (_, _) =>
         {
-            if (loadingLang) return;
             int idx = langCombo.SelectedIndex;
             if (idx < 0 || idx >= Loc.Languages.Count) return;
             string code = Loc.Languages[idx].Code;
@@ -58,11 +56,10 @@ internal static class SettingsDialog
                 apply();
             }
         };
-        loadingLang = false;
         pLang.Children.Add(langCombo);
         pLang.Children.Add(new TextBlock
         {
-            Text = "简体中文 · 繁體中文 · English · 한국어 · 日本語 · Русский · Deutsch · Français · Español · العربية",
+            Text = string.Join(" · ", Loc.Languages.Select(l => l.NativeName)),
             Foreground = Muted, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6),
         });
         pLang.Children.Add(new TextBlock
@@ -204,7 +201,7 @@ internal static class SettingsDialog
         pageNames.Add("settings.nav.about");
         pages.Add(NewPage("settings.nav.about", "settings.about.subtitle"));
         var pAbout = (StackPanel)pages[^1];
-        pAbout.Children.Add(Body(Loc.F("settings.about.version", AppInfo.DisplayName, AppInfo.Version)));
+        pAbout.Children.Add(Body(Loc.F("settings.about.version", Loc.T("app.display_name"), AppInfo.Version)));
         pAbout.Children.Add(Body(Loc.T("empty.tagline")));
         pAbout.Children.Add(new TextBlock
         {

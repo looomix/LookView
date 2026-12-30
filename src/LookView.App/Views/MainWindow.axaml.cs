@@ -28,6 +28,7 @@ public partial class MainWindow : Window
     // View state
     private string? _currentPath;
     private bool _hasImage;
+    private ImageLoadResult? _lastLoadResult;
     private int _imgW;
     private int _imgH;
     private double _zoom = 1.0;
@@ -159,7 +160,7 @@ public partial class MainWindow : Window
         try { FlowDirection = Loc.IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight; } catch { }
 
         PinButton.Content = Loc.T("app.pin");
-        ToolTip.SetTip(PinButton, Loc.T("tip.min") + " / " + Loc.T("app.pin"));
+        ToolTip.SetTip(PinButton, Loc.T("tip.pin"));
         ToolTip.SetTip(MinButton, Loc.T("tip.min"));
         ToolTip.SetTip(MaxButton, Loc.T("tip.max"));
         ToolTip.SetTip(CloseButton, Loc.T("tip.close"));
@@ -229,7 +230,12 @@ public partial class MainWindow : Window
         UpdateAnimButton();
         RefreshEmptyPanel();
         UpdateToolbarState();
-        if (_hasImage) UpdateStatusRight();
+        // 切换语言后状态栏与信息面板的 EXIF/格式文案也要立刻跟随，而不是等下一次翻图。
+        if (_hasImage)
+        {
+            UpdateStatus();
+            if (_lastLoadResult is not null) UpdateInfoPanel(_lastLoadResult);
+        }
     }
 
     // =====================================================================
@@ -335,6 +341,16 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Opens a file or folder forwarded from another LookView invocation (file association, second launch, pipe).</summary>
+    public void ApplyExternalLanguage(string code)
+    {
+        string normalized = Loc.Normalize(code);
+        if (normalized == Loc.CurrentCode) return;
+        _settings.Language = normalized;
+        Loc.SetLanguage(normalized);
+        SaveSettings();
+        ApplyLanguage();
+    }
+
     public void OpenFromExternal(string path)
     {
         BringToFront();
@@ -898,6 +914,7 @@ public partial class MainWindow : Window
 
     private void UpdateAfterLoad(string path, ImageLoadResult result, bool addToRecent)
     {
+        _lastLoadResult = result;
         _currentFileSize = SafeLength(path);
         _settings.LastFolder = Path.GetDirectoryName(path);
         if (addToRecent)
@@ -919,6 +936,7 @@ public partial class MainWindow : Window
 
     private void UpdateAfterMissing()
     {
+        _lastLoadResult = null;
         InfoPanel.IsVisible = false;
         InfoContent.Children.Clear();
         UpdateToolbarState();
@@ -938,6 +956,7 @@ public partial class MainWindow : Window
         HideLoading();
         DropOverlay.IsVisible = false;
         _hasImage = false;
+        _lastLoadResult = null;
         _currentPath = null;
         _currentFileSize = 0;
         _imgW = _imgH = 0;
@@ -1040,14 +1059,11 @@ public partial class MainWindow : Window
 
         string pack = result.RequiredPack ?? Packs.Cad;
         string packName = Packs.DisplayName(pack);
-        string formatName = result.FormatName is not null
-            ? FormatRegistry.LocalizedDisplayName(FormatRegistry.Find(path))
-            : FormatRegistry.LocalizedDisplayName(FormatRegistry.Find(path));
-        if (result.FormatName is null && FormatRegistry.Find(path) is null) formatName = Loc.T("fmt.unknown");
+        string formatName = FormatRegistry.LocalizedDisplayName(FormatRegistry.Find(path));
         string packDir = Path.Combine(_paths.ExtensionsDir, pack);
         string exeName = pack == Packs.Cad ? "LookView.Ext.Cad.exe" : "LookView.Ext.Raster.exe";
 
-        MessageIcon.Text = "包";
+        MessageIcon.Text = Loc.T("pack.icon");
         MessageTitle.Text = Loc.F("pack.needed_title", packName);
         MessageBody.Text = Loc.F("pack.needed_body", Path.GetFileName(path), formatName, packDir, exeName, AppInfo.ReleasesUrl, AppInfo.Version);
 
@@ -1801,6 +1817,12 @@ public partial class MainWindow : Window
         if (list.Count == 0) return;
         if (list.Count == 1)
         {
+            // 从临时多选列表回到单文件打开时，不能用旧的多选列表继续做上一张/下一张导航。
+            if (_adHocNavigator)
+            {
+                _navigator = null;
+                _navigatorIndex = -1;
+            }
             _adHocNavigator = false;
             await LoadFileAsync(list[0]);
             return;
@@ -2539,7 +2561,7 @@ public partial class MainWindow : Window
 
     private void OnDragOver(object? sender, DragEventArgs e)
     {
-        bool ok = e.Data.Contains(DataFormats.Files);
+        bool ok = e.DataTransfer?.Contains(DataFormat.File) == true;
         e.DragEffects = ok ? DragDropEffects.Copy : DragDropEffects.None;
         DropOverlay.IsVisible = ok;
         e.Handled = true;
@@ -2553,7 +2575,7 @@ public partial class MainWindow : Window
     private async void OnDrop(object? sender, DragEventArgs e)
     {
         DropOverlay.IsVisible = false;
-        var items = e.Data.GetFiles();
+        var items = e.DataTransfer?.TryGetFiles();
         if (items is null) return;
 
         var known = new List<string>();

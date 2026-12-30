@@ -403,6 +403,13 @@ public partial class MainWindow : Window
         if (_phase is Phase.Installing or Phase.Uninstalling)
             return;
 
+        // 卸载已删掉主程序但仍有残留文件时，没有可重试的安装目录：主按钮改为“关闭”。
+        if (_phase == Phase.Error && _uninstallMode && _pendingCleanupDir != null)
+        {
+            Close();
+            return;
+        }
+
         if (_phase == Phase.Done)
         {
             if (TryLaunchApp())
@@ -642,6 +649,7 @@ public partial class MainWindow : Window
             BytesText.Text = string.Empty;
             DetailText.Foreground = MutedBrush;
             DetailText.Text = Loc.T("setup.cancel.install");
+            UpdateDestHint();
         }
         catch (Exception ex)
         {
@@ -742,6 +750,7 @@ public partial class MainWindow : Window
             {
                 _pendingCleanupDir = _uninstallDir;
                 PrimaryButton.IsEnabled = false;
+                SecondaryButton.Content = Loc.T("common.close");
                 DestHint.Text = Loc.T("setup.hint.partial_cleanup");
                 DetailText.Text = Loc.T("setup.cancel.uninstall_partial");
             }
@@ -758,16 +767,18 @@ public partial class MainWindow : Window
             DetailText.Foreground = ErrorBrush;
             DetailText.Text = ex.Message;
             ToolTip.SetTip(DetailText, ex.Message);
-            if (!SafeFileExists(Path.Combine(_uninstallDir, "LookView.exe")))
+            bool partial = !SafeFileExists(Path.Combine(_uninstallDir, "LookView.exe"));
+            if (partial)
             {
                 _pendingCleanupDir = _uninstallDir;
                 DestHint.Text = Loc.T("setup.hint.uninstall_partial_cleanup");
+                ApplyErrorUi(Loc.T("common.close"));
             }
             else
             {
                 DestHint.Text = Loc.T("setup.hint.uninstall_fail_retry");
+                ApplyErrorUi(Loc.T("setup.btn.retry_uninstall"));
             }
-            ApplyErrorUi(Loc.T("setup.btn.retry_uninstall"));
         }
         finally
         {

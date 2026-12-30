@@ -138,7 +138,7 @@ public sealed class InstallerEngine
     public static string NormalizeDirectory(string path) =>
         Path.GetFullPath(path.Trim().Trim('"')).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
-    /// <summary>校验最终安装目录：拒绝系统关键位置与非空的无关联目录。</summary>
+    /// <summary>校验最终安装目录：拒绝磁盘/共享根目录、系统与用户关键目录、以及非空的无关联目录。</summary>
     public static void ValidateInstallDirectory(string normalizedDir, out bool isExistingInstall)
     {
         if (string.IsNullOrWhiteSpace(normalizedDir) || normalizedDir.Length <= 3)
@@ -193,6 +193,11 @@ public sealed class InstallerEngine
             throw new InvalidOperationException(Loc.T("setup.engine.invalid_install_dir"));
 
         string normalized = NormalizeDirectory(selectedPath);
+        string? pathRoot = Path.GetPathRoot(normalized);
+        bool isRoot = !string.IsNullOrEmpty(pathRoot) &&
+                      string.Equals(normalized.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                          pathRoot!.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                          StringComparison.OrdinalIgnoreCase);
         if (normalized.Length == 2 && char.IsLetter(normalized[0]) && normalized[1] == ':')
             normalized += Path.DirectorySeparatorChar;
 
@@ -202,24 +207,32 @@ public sealed class InstallerEngine
              normalized.StartsWith(windows + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException(Loc.T("setup.engine.system_dir"));
 
-        bool isExistingInstall = File.Exists(Path.Combine(normalized, AppExeName));
-        if (!isExistingInstall && Directory.Exists(normalized))
+        if (isRoot)
         {
-            bool hasAny;
-            try
+            // 磁盘/共享根目录一律安装到其下的 LookView 子目录（空盘根目录也同样处理）。
+            normalized = Path.Combine(normalized, "LookView");
+        }
+        else
+        {
+            bool isExistingInstall = File.Exists(Path.Combine(normalized, AppExeName));
+            if (!isExistingInstall && Directory.Exists(normalized))
             {
-                hasAny = Directory.EnumerateFileSystemEntries(normalized).Any();
-            }
-            catch (Exception ex)
-            {
-                throw new InvalidOperationException(Loc.F("setup.engine.access_dir", ex.Message));
-            }
+                bool hasAny;
+                try
+                {
+                    hasAny = Directory.EnumerateFileSystemEntries(normalized).Any();
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidOperationException(Loc.F("setup.engine.access_dir", ex.Message));
+                }
 
-            if (hasAny)
-            {
-                if (string.Equals(Path.GetFileName(normalized), "LookView", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException(Loc.T("setup.engine.lookview_folder"));
-                normalized = Path.Combine(normalized, "LookView");
+                if (hasAny)
+                {
+                    if (string.Equals(Path.GetFileName(normalized), "LookView", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException(Loc.T("setup.engine.lookview_folder"));
+                    normalized = Path.Combine(normalized, "LookView");
+                }
             }
         }
 
@@ -234,6 +247,7 @@ public sealed class InstallerEngine
 
         string root = NormalizeDirectory(installDir);
         ValidateInstallDirectory(root, out bool isExistingInstall);
+        bool rootExisted = Directory.Exists(root);
 
         string selfPath = Environment.ProcessPath
                           ?? throw new InvalidOperationException(Loc.T("setup.engine.self_path"));
@@ -265,10 +279,16 @@ public sealed class InstallerEngine
         }
         catch
         {
-            // 全新安装失败/取消：清掉本次创建的半成品目录，保证可以立即重试；
+            // 全新安装失败/取消：清掉本次写入的半成品；若用户原本选中了一个空文件夹，则删完后恢复该空文件夹。
             // 覆盖升级失败时保留旧文件以便重试覆盖，不删除用户原有安装。
             if (!isExistingInstall)
+            {
                 TryDeleteDirectory(root);
+                if (rootExisted)
+                {
+                    try { Directory.CreateDirectory(root); } catch { /* 恢复空目录失败不影响错误上抛 */ }
+                }
+            }
             throw;
         }
 
@@ -302,14 +322,33 @@ public sealed class InstallerEngine
             try { if (File.Exists(probe)) File.Delete(probe); } catch { /* 忽略 */ }
         }
 
-        // 覆盖升级时清理旧扩展包与示例，避免残留旧版本文件；全新空目录无需清理
+        // 覆盖升级时先把旧扩展包与示例移到同目录备份，解压失败/取消时可以原样恢复。
+        string extDir = Path.Combine(root, "extensions");
+        string samplesDir = Path.Combine(root, "samples");
+        string extBackup = Path.Combine(root, ".lookview-backup-extensions");
+        string samplesBackup = Path.Combine(root, ".lookview-backup-samples");
         if (isExistingInstall)
         {
             reporter.Report(0, Loc.T("setup.stage.prepare_install"), Loc.T("setup.engine.status.cleanup_old"), 0.03, force: true);
-            TryDeleteDirectory(Path.Combine(root, "extensions"));
-            TryDeleteDirectory(Path.Combine(root, "samples"));
+            bool extMoved = false, samplesMoved = false;
+            try
+            {
+                TryDeleteDirectory(extBackup);
+                TryDeleteDirectory(samplesBackup);
+                if (Directory.Exists(extDir)) { Directory.Move(extDir, extBackup); extMoved = true; }
+                if (Directory.Exists(samplesDir)) { Directory.Move(samplesDir, samplesBackup); samplesMoved = true; }
+            }
+            catch
+            {
+                if (extMoved) RestoreBackupDirectory(extBackup, extDir);
+                if (samplesMoved) RestoreBackupDirectory(samplesBackup, samplesDir);
+                throw;
+            }
         }
 
+        bool extractionDone = false;
+        try
+        {
         string rootWithSep = root + Path.DirectorySeparatorChar;
         reporter.Report(1, Loc.T("setup.stage.copy"), Loc.F("setup.engine.status.extract_files", files.Count), 0.04, force: true);
 
@@ -332,6 +371,9 @@ public sealed class InstallerEngine
             string? destDir = Path.GetDirectoryName(destPath);
             if (!string.IsNullOrEmpty(destDir))
                 Directory.CreateDirectory(destDir);
+
+            // 覆盖安装时旧文件可能是只读/隐藏属性，先归零再覆盖写入。
+            try { if (File.Exists(destPath)) File.SetAttributes(destPath, FileAttributes.Normal); } catch { /* 交由写入报错 */ }
 
             await using (var src = entry.Open())
             await using (var dst = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20, FileOptions.Asynchronous | FileOptions.SequentialScan))
@@ -384,6 +426,22 @@ public sealed class InstallerEngine
 
         if (!File.Exists(targetExe))
             throw new InvalidOperationException(Loc.T("setup.engine.missing_exe"));
+        extractionDone = true;
+        }
+        catch
+        {
+            if (!extractionDone)
+            {
+                RestoreBackupDirectory(extBackup, extDir);
+                RestoreBackupDirectory(samplesBackup, samplesDir);
+            }
+            throw;
+        }
+        if (isExistingInstall)
+        {
+            TryDeleteDirectory(extBackup);
+            TryDeleteDirectory(samplesBackup);
+        }
 
         // ── 阶段 2：写入系统集成（快捷方式 + 卸载登记） ──
         ct.ThrowIfCancellationRequested();
@@ -461,7 +519,6 @@ public sealed class InstallerEngine
 
         long doneBytes = 0;
         var failures = new List<string>();
-        var selfName = Path.GetFileName(selfPath);
         Report(0.04, 1, Loc.T("setup.stage.remove"), Loc.T("setup.engine.status.remove_files"), force: true);
 
         foreach (var file in allFiles)
@@ -471,11 +528,8 @@ public sealed class InstallerEngine
             try { len = new FileInfo(file).Length; } catch { /* 忽略 */ }
 
             // 卸载程序自身（当前进程的可执行文件）保留到最后由 cmd 删除
-            if (SamePath(file, selfPath) ||
-                (string.Equals(Path.GetFileName(file), selfName, StringComparison.OrdinalIgnoreCase) && SamePath(file, selfPath)))
-            {
+            if (SamePath(file, selfPath))
                 continue;
-            }
 
             // 兼容：如果当前是从别处启动的 uninstall 且安装目录还有 uninstall.exe，也保留它交给 cmd 清理？不，可正常删除旧的。
             try
@@ -485,7 +539,7 @@ public sealed class InstallerEngine
             }
             catch (Exception ex)
             {
-                failures.Add($"{Path.GetFileName(file)}（{ex.Message}）");
+                failures.Add($"{Path.GetFileName(file)}: {ex.Message}");
             }
 
             doneBytes += len;
@@ -519,11 +573,15 @@ public sealed class InstallerEngine
 
         ct.ThrowIfCancellationRequested();
         Report(0.88, 2, Loc.T("setup.stage.cleanup"), Loc.T("setup.engine.status.cleanup_reg"), force: true);
-        ShortcutHelper.TryDeleteShortcut(ShortcutHelper.StartMenuShortcutPath);
-        ShortcutHelper.TryDeleteShortcut(ShortcutHelper.DesktopShortcutPath);
+        string targetExe = Path.Combine(root, AppExeName);
+        // 只删除指向本次安装目录的快捷方式，避免误删另一份 LookView 安装的快捷方式。
+        if (ShortcutHelper.IsShortcutFor(ShortcutHelper.StartMenuShortcutPath, targetExe))
+            ShortcutHelper.TryDeleteShortcut(ShortcutHelper.StartMenuShortcutPath);
+        if (ShortcutHelper.IsShortcutFor(ShortcutHelper.DesktopShortcutPath, targetExe))
+            ShortcutHelper.TryDeleteShortcut(ShortcutHelper.DesktopShortcutPath);
         try
         {
-            new ShellIntegration(Path.Combine(root, AppExeName)).UnregisterAll();
+            new ShellIntegration(targetExe).UnregisterAll();
         }
         catch (Exception ex)
         {
@@ -578,6 +636,15 @@ public sealed class InstallerEngine
         }
         key.SetValue("Comments", Loc.T("setup.engine.comments"), RegistryValueKind.String);
         key.SetValue("URLInfoAbout", "https://github.com/looomix/LookView", RegistryValueKind.String);
+    }
+
+    /// <summary>解压失败时把升级前的扩展/示例目录从同目录备份挪回原位。</summary>
+    private static void RestoreBackupDirectory(string backupDir, string originalDir)
+    {
+        if (!Directory.Exists(backupDir))
+            return;
+        TryDeleteDirectory(originalDir);
+        try { Directory.Move(backupDir, originalDir); } catch { /* 回滚失败时保留备份目录，不删除旧数据 */ }
     }
 
     public static bool TryDeleteDirectory(string dir)

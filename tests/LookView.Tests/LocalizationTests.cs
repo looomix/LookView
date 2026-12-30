@@ -2,6 +2,8 @@ using System.Reflection;
 using LookView.Core;
 using Xunit;
 
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
 namespace LookView.Tests;
 
 public class LocalizationTests
@@ -104,6 +106,28 @@ public class LocalizationTests
         finally
         {
             try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void RenameValidationMessagesFollowCurrentLanguage()
+    {
+        string original = Loc.CurrentCode;
+        try
+        {
+            Loc.SetLanguage("en");
+            string? emptyErr = FileNameRules.Validate("", "a.jpg", out _);
+            Assert.NotNull(emptyErr);
+            Assert.StartsWith("File name", emptyErr);
+            string? invalidErr = FileNameRules.Validate("a<b.jpg", "a.jpg", out _);
+            Assert.NotNull(invalidErr);
+            Assert.StartsWith("File name", invalidErr);
+            Loc.SetLanguage("zh-Hans");
+            Assert.Equal("文件名不能为空", FileNameRules.Validate("", "a.jpg", out _));
+        }
+        finally
+        {
+            Loc.SetLanguage(original);
         }
     }
 }

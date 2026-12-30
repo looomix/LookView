@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using LookView.Core;
 using SkiaSharp;
 
 namespace LookView.Imaging;
@@ -17,13 +18,13 @@ public static class SvgDecoder
             var picture = svg.Picture;
             if (picture is null)
             {
-                error = "SVG 文件内容为空或无法解析";
+                error = Loc.T("load.err.svg_empty");
                 return false;
             }
 
             var cull = picture.CullRect;
-            float logicalW = cull.Width > 0.5f ? cull.Width : 1024f;
-            float logicalH = cull.Height > 0.5f ? cull.Height : 1024f;
+            float logicalW = float.IsFinite(cull.Width) && cull.Width > 0.5f && cull.Width < 1_000_000f ? cull.Width : 1024f;
+            float logicalH = float.IsFinite(cull.Height) && cull.Height > 0.5f && cull.Height < 1_000_000f ? cull.Height : 1024f;
             float scale = 1f;
             float longest = Math.Max(logicalW, logicalH);
             if (maxDimension > 0 && longest > maxDimension) scale = maxDimension / longest;

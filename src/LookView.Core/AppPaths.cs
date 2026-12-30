@@ -26,19 +26,27 @@ public sealed class AppPaths
 
     public static AppPaths Create()
     {
-        var baseDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+        var baseDir = NormalizeBaseDir(AppContext.BaseDirectory);
         var portable = File.Exists(Path.Combine(baseDir, "portable.flag"));
         return new AppPaths(baseDir, portable);
     }
 
     /// <summary>Creates a portable layout rooted at an arbitrary directory (used by tests and tooling).</summary>
-    public static AppPaths CreatePortable(string baseDir) => new(Path.GetFullPath(baseDir), portable: true);
+    public static AppPaths CreatePortable(string baseDir) => new(NormalizeBaseDir(baseDir), portable: true);
 
     /// <summary>Creates paths for an installed directory (portable if portable.flag is present).</summary>
     public static AppPaths CreateAt(string baseDir)
     {
-        var full = Path.GetFullPath(baseDir).TrimEnd(Path.DirectorySeparatorChar);
+        var full = NormalizeBaseDir(baseDir);
         return new AppPaths(full, File.Exists(Path.Combine(full, "portable.flag")));
+    }
+
+    /// <summary>Strips trailing separators but keeps a drive/share root such as <c>C:\</c> intact.</summary>
+    private static string NormalizeBaseDir(string baseDir)
+    {
+        string full = Path.GetFullPath(baseDir);
+        string root = Path.GetPathRoot(full) ?? string.Empty;
+        return full.Length <= root.Length ? full : full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
     }
 
     public string? FindExtensionHost(string pack)

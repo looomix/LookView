@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using LookView.Core;
 
 namespace LookView.App.Views;
 
@@ -107,8 +108,8 @@ internal static class Dialogs
             TextWrapping = TextWrapping.Wrap,
             IsVisible = false,
         };
-        var ok = new Button { Content = "确定", Classes = { "primary" }, IsDefault = true };
-        var cancel = new Button { Content = "取消", Classes = { "secondary" }, Margin = new Thickness(8, 0, 0, 0) };
+        var ok = new Button { Content = Loc.T("common.ok"), Classes = { "primary" }, IsDefault = true };
+        var cancel = new Button { Content = Loc.T("common.cancel"), Classes = { "secondary" }, Margin = new Thickness(8, 0, 0, 0) };
 
         void Revalidate()
         {
@@ -163,8 +164,9 @@ internal static class Dialogs
 
     /// <summary>Two-button confirmation with an optional "don't ask again" checkbox.</summary>
     public static async Task<(bool Ok, bool DontAskAgain)> ConfirmAsync(Window owner, string title, string message,
-        string okText, string cancelText = "取消", string? hint = null, string? checkText = null)
+        string okText, string? cancelText = null, string? hint = null, string? checkText = null)
     {
+        cancelText ??= Loc.T("common.cancel");
         bool ok = false, dontAsk = false;
         var box = CreateChromeWindow(title, 440, 0, out var body);
         box.SizeToContent = SizeToContent.Height;
@@ -226,7 +228,7 @@ internal static class Dialogs
         grid.Children.Add(panel);
         Grid.SetRow(scroll, 1);
         grid.Children.Add(scroll);
-        var ok = new Button { Content = "关闭", Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Right, IsDefault = true, IsCancel = true };
+        var ok = new Button { Content = Loc.T("common.close"), Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Right, IsDefault = true, IsCancel = true };
         ok.Click += (_, _) => box.Close();
         Grid.SetRow(ok, 2);
         ok.Margin = new Thickness(24, 14, 24, 18);

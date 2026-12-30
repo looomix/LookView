@@ -43,16 +43,16 @@ public sealed class ImageLoader
 
     public ImageLoadResult Load(string path, int maxDimension = DefaultMaxDimension, string? cadLayout = null, string? theme = null, CancellationToken ct = default)
     {
-        if (ct.IsCancellationRequested) return ImageLoadResult.Fail(LoadFailureKind.Cancelled, "已取消");
+        if (ct.IsCancellationRequested) return ImageLoadResult.Fail(LoadFailureKind.Cancelled, Loc.T("load.err.cancelled"));
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            return ImageLoadResult.Fail(LoadFailureKind.NotFound, "文件不存在或无法访问");
+            return ImageLoadResult.Fail(LoadFailureKind.NotFound, Loc.T("load.err.not_found"));
         }
 
         var spec = FormatRegistry.Find(path);
         if (spec is null)
         {
-            return new ImageLoadResult { Status = LoadStatus.Unsupported, FailureKind = LoadFailureKind.Unsupported, Error = $"暂不支持该格式：{Path.GetExtension(path)}" };
+            return new ImageLoadResult { Status = LoadStatus.Unsupported, FailureKind = LoadFailureKind.Unsupported, Error = Loc.F("load.err.unsupported", Path.GetExtension(path)) };
         }
 
         if (spec.Pack == Packs.Core)
@@ -61,12 +61,12 @@ public sealed class ImageLoader
             if (SkiaDecoder.TryProbeSize(path, out int pw, out int ph) && (long)pw * ph > SkiaDecoder.MaxDecodePixels)
             {
                 return ImageLoadResult.Fail(LoadFailureKind.TooLarge,
-                    $"图片尺寸过大（{pw} × {ph}，约 {(long)pw * ph / 1_000_000.0:0} 百万像素），超过安全上限 {SkiaDecoder.MaxDecodePixels / 1_000_000} 百万像素");
+                    Loc.F("load.err.too_large", pw, ph, ((long)pw * ph / 1_000_000.0).ToString("0"), SkiaDecoder.MaxDecodePixels / 1_000_000));
             }
             if (AnimationDecoder.IsAnimationCandidate(path))
             {
                 var anim = AnimationDecoder.TryDecode(path, maxDimension, ct);
-                if (ct.IsCancellationRequested) return ImageLoadResult.Fail(LoadFailureKind.Cancelled, "已取消");
+                if (ct.IsCancellationRequested) return ImageLoadResult.Fail(LoadFailureKind.Cancelled, Loc.T("load.err.cancelled"));
                 if (anim is not null && anim.IsAnimated)
                 {
                     return ImageLoadResult.Ok(anim.Frames[0], spec.DisplayName, anim);
@@ -76,7 +76,7 @@ public sealed class ImageLoader
             {
                 return ImageLoadResult.Ok(pixels, spec.DisplayName);
             }
-            return ImageLoadResult.Fail(kind == LoadFailureKind.None ? LoadFailureKind.Corrupted : kind, error ?? "解码失败");
+            return ImageLoadResult.Fail(kind == LoadFailureKind.None ? LoadFailureKind.Corrupted : kind, error ?? Loc.T("load.err.decode_failed"));
         }
 
         var host = _paths.FindExtensionHost(spec.Pack);
@@ -88,7 +88,7 @@ public sealed class ImageLoader
                 FailureKind = LoadFailureKind.NeedsExtensionPack,
                 RequiredPack = spec.Pack,
                 FormatName = spec.DisplayName,
-                Error = $"打开 {spec.DisplayName} 需要安装「{Packs.DisplayName(spec.Pack)}」",
+                Error = Loc.F("pack.needed_title", Packs.DisplayName(spec.Pack)),
             };
         }
 
@@ -98,6 +98,6 @@ public sealed class ImageLoader
             return ImageLoadResult.Ok(extPixels, spec.DisplayName);
         }
 
-        return ImageLoadResult.Fail(extKind == LoadFailureKind.None ? LoadFailureKind.DecoderFailed : extKind, extError ?? "扩展包解码失败");
+        return ImageLoadResult.Fail(extKind == LoadFailureKind.None ? LoadFailureKind.DecoderFailed : extKind, extError ?? Loc.T("load.err.ext_decode_failed"));
     }
 }

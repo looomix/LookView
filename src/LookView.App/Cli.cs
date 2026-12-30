@@ -10,7 +10,6 @@ internal static class Cli
 {
     private const int AttachParentProcess = -1;
     private static readonly StringBuilder Transcript = new();
-    private static string? _transcriptPath;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool AttachConsole(int dwProcessId);
@@ -62,8 +61,8 @@ internal static class Cli
         {
             var dir = Path.Combine(Path.GetTempPath(), "LookView");
             Directory.CreateDirectory(dir);
-            _transcriptPath = Path.Combine(dir, "last-render.log");
-            File.WriteAllText(_transcriptPath, Transcript.ToString(), new UTF8Encoding(false));
+            string transcriptPath = Path.Combine(dir, "last-render.log");
+            File.WriteAllText(transcriptPath, Transcript.ToString(), new UTF8Encoding(false));
         }
         catch
         {

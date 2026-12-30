@@ -15,20 +15,23 @@ internal sealed class SingleInstance : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly Action<string>? _onOpen;
     private readonly Action? _onActivate;
+    private readonly Action<string>? _onLanguage;
+    private const string LanguagePrefix = "--lang=";
 
     public bool IsPrimary { get; }
     /// <summary>For a secondary instance: true when the request was actually delivered to the primary instance.</summary>
     public bool Forwarded { get; private set; }
 
-    private SingleInstance(bool primary, Mutex? mutex, Action<string>? onOpen, Action? onActivate)
+    private SingleInstance(bool primary, Mutex? mutex, Action<string>? onOpen, Action? onActivate, Action<string>? onLanguage)
     {
         IsPrimary = primary;
         _mutex = mutex;
         _onOpen = onOpen;
         _onActivate = onActivate;
+        _onLanguage = onLanguage;
     }
 
-    public static SingleInstance Acquire(string[] args, Action<string> onOpen, Action? onActivate = null)
+    public static SingleInstance Acquire(string[] args, Action<string> onOpen, Action? onActivate = null, Action<string>? onLanguage = null)
     {
         Mutex mutex;
         bool created;
@@ -39,13 +42,14 @@ internal sealed class SingleInstance : IDisposable
         catch
         {
             // If the mutex cannot be created, continue as a normal single process.
-            return new SingleInstance(true, null, onOpen, onActivate);
+            return new SingleInstance(true, null, onOpen, onActivate, onLanguage);
         }
 
-        var instance = new SingleInstance(created, created ? mutex : null, onOpen, onActivate);
+        var instance = new SingleInstance(created, created ? mutex : null, onOpen, onActivate, onLanguage);
         if (!created)
         {
             var paths = args.Where(IsPathArgument).Select(a => Path.GetFullPath(a)).ToList();
+            var langArg = args.FirstOrDefault(a => a.StartsWith(LanguagePrefix, StringComparison.OrdinalIgnoreCase));
             bool sent = false;
             for (int attempt = 0; attempt < ConnectAttempts && !sent; attempt++)
             {
@@ -56,6 +60,7 @@ internal sealed class SingleInstance : IDisposable
                     client.Connect(attempt == 0 ? 700 : 500);
                     using var writer = new StreamWriter(client, Encoding.UTF8) { AutoFlush = true };
                     foreach (var p in paths) writer.WriteLine(p);
+                    if (langArg is not null) writer.WriteLine(langArg);
                     if (paths.Count == 0) writer.WriteLine(ActivateCommand);
                     sent = true;
                 }
@@ -98,6 +103,12 @@ internal sealed class SingleInstance : IDisposable
                         if (line == ActivateCommand)
                         {
                             _onActivate?.Invoke();
+                            continue;
+                        }
+                        if (line.StartsWith(LanguagePrefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            var code = line[LanguagePrefix.Length..].Trim();
+                            if (code.Length > 0) _onLanguage?.Invoke(code);
                             continue;
                         }
                         try

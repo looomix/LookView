@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using LookView.Core;
 using SkiaSharp;
 
 namespace LookView.Imaging;
@@ -117,18 +118,18 @@ public sealed class TiledImageSource : IDisposable
             using var codec = SKCodec.Create(ms);
             if (codec is null)
             {
-                error = "无法识别图片编码";
+                error = Loc.T("load.err.bad_codec");
                 return null;
             }
             int w = codec.Info.Width, h = codec.Info.Height;
             if (w <= 0 || h <= 0)
             {
-                error = "图片尺寸无效";
+                error = Loc.T("load.err.bad_size");
                 return null;
             }
             if ((long)w * h > MaxSourcePixels)
             {
-                error = $"图片尺寸过大（{w} × {h}），超过分块加载上限";
+                error = Loc.F("load.err.tiled_too_large", w, h);
                 return null;
             }
             return new TiledImageSource(path, w, h, codec.EncodedOrigin);
@@ -294,7 +295,7 @@ public sealed class TiledImageSource : IDisposable
         int rowBytes = w * 4;
         var bytes = new byte[rowBytes * h];
         var ptr = bmp.GetPixels();
-        if (ptr == IntPtr.Zero) throw new InvalidOperationException("tile pixels unavailable");
+        if (ptr == IntPtr.Zero) throw new InvalidOperationException(Loc.T("load.err.empty_pixels"));
         for (int row = 0; row < h; row++)
         {
             Marshal.Copy(ptr + (y + row) * bmp.RowBytes + x * 4, bytes, row * rowBytes, rowBytes);

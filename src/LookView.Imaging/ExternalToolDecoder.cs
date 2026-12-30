@@ -21,7 +21,7 @@ public static class ExternalToolDecoder
         Process? proc = null;
         try
         {
-            if (ct.IsCancellationRequested) { error = "已取消"; kind = LoadFailureKind.Cancelled; return false; }
+            if (ct.IsCancellationRequested) { error = Loc.T("load.err.cancelled"); kind = LoadFailureKind.Cancelled; return false; }
             Directory.CreateDirectory(tmpDir);
             var psi = new ProcessStartInfo
             {
@@ -54,7 +54,7 @@ public static class ExternalToolDecoder
             proc = Process.Start(psi);
             if (proc is null)
             {
-                error = "无法启动扩展包进程";
+                error = Loc.T("load.err.ext_start");
                 kind = LoadFailureKind.ExtensionHost;
                 return false;
             }
@@ -69,7 +69,7 @@ public static class ExternalToolDecoder
                 if (ct.IsCancellationRequested)
                 {
                     TryKill(proc);
-                    error = "已取消";
+                    error = Loc.T("load.err.cancelled");
                     kind = LoadFailureKind.Cancelled;
                     Log.Info($"扩展包 {pack} 处理已取消: {Path.GetFileName(inputPath)}");
                     return false;
@@ -77,25 +77,32 @@ public static class ExternalToolDecoder
                 if (sw.ElapsedMilliseconds > timeoutMs)
                 {
                     TryKill(proc);
-                    error = $"扩展包处理超时（超过 {timeoutMs / 1000} 秒）";
+                    error = Loc.F("load.err.ext_timeout", timeoutMs / 1000);
                     kind = LoadFailureKind.Timeout;
                     Log.Warn($"扩展包 {pack} 超时: {Path.GetFileName(inputPath)}");
                     return false;
                 }
             }
-            try { Task.WaitAll(stdoutTask, stderrTask); } catch { /* streams closed: ignore */ }
+            try { Task.WaitAll(new Task[] { stdoutTask, stderrTask }, 3000); } catch { /* streams closed: ignore */ }
+            if (!stdoutTask.IsCompleted || !stderrTask.IsCompleted)
+            {
+                TryKill(proc);
+                error = Loc.F("load.err.ext_timeout", timeoutMs / 1000);
+                kind = LoadFailureKind.Timeout;
+                return false;
+            }
             var stdout = stdoutTask.IsCompletedSuccessfully ? stdoutTask.Result : "";
             var stderr = stderrTask.IsCompletedSuccessfully ? stderrTask.Result : "";
             if (proc.ExitCode != 0)
             {
-                error = $"扩展包返回错误（{proc.ExitCode}）：{FirstLine(stderr, stdout)}";
+                error = Loc.F("load.err.ext_exit", proc.ExitCode, FirstLine(stderr, stdout));
                 kind = LoadFailureKind.ExtensionHost;
                 Log.Warn($"扩展包 {pack} 解码失败: {error}");
                 return false;
             }
             if (!File.Exists(tmpPng))
             {
-                error = "扩展包没有生成图像输出";
+                error = Loc.T("load.err.ext_no_output");
                 kind = LoadFailureKind.ExtensionHost;
                 return false;
             }
@@ -111,7 +118,7 @@ public static class ExternalToolDecoder
         catch (OperationCanceledException)
         {
             TryKill(proc);
-            error = "已取消";
+            error = Loc.T("load.err.cancelled");
             kind = LoadFailureKind.Cancelled;
             return false;
         }
@@ -169,7 +176,12 @@ public static class ExternalToolDecoder
                     return result;
                 }
             }
-            try { Task.WaitAll(stdoutTask, stderrTask); } catch { return result; }
+            try { Task.WaitAll(new Task[] { stdoutTask, stderrTask }, 3000); } catch { return result; }
+            if (!stdoutTask.IsCompleted || !stderrTask.IsCompleted)
+            {
+                TryKill(proc);
+                return result;
+            }
             if (proc.ExitCode != 0) return result;
             using var doc = System.Text.Json.JsonDocument.Parse(stdoutTask.Result);
             if (doc.RootElement.TryGetProperty("layouts", out var arr) && arr.ValueKind == System.Text.Json.JsonValueKind.Array)

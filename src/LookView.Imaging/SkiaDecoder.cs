@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using LookView.Core;
 using SkiaSharp;
 
 namespace LookView.Imaging;
@@ -52,7 +53,7 @@ public static class SkiaDecoder
             // Refuse absurdly large images up front (decompression bombs, gigantic PNG/BMP) before opening pixel buffers.
             if (TryProbeSize(path, out int pw, out int ph) && (long)pw * ph > MaxDecodePixels)
             {
-                error = $"图片尺寸过大（{pw} × {ph}，约 {(long)pw * ph / 1_000_000.0:0} 百万像素），超过安全上限 {MaxDecodePixels / 1_000_000} 百万像素";
+                error = Loc.F("load.err.too_large", pw, ph, ((long)pw * ph / 1_000_000.0).ToString("0"), MaxDecodePixels / 1_000_000);
                 kind = LoadFailureKind.TooLarge;
                 return false;
             }
@@ -67,7 +68,7 @@ public static class SkiaDecoder
             using var bmp = SKBitmap.Decode(path);
             if (bmp is null)
             {
-                error ??= "无法解码图片数据（格式不受支持或文件已损坏）";
+                error ??= Loc.T("load.err.decode_failed");
                 if (kind == LoadFailureKind.None) kind = LoadFailureKind.Corrupted;
                 return false;
             }
@@ -77,14 +78,14 @@ public static class SkiaDecoder
         catch (UnauthorizedAccessException)
         {
             result = null;
-            error = "没有权限读取该文件";
+            error = Loc.T("load.err.no_permission");
             kind = LoadFailureKind.AccessDenied;
             return false;
         }
         catch (IOException ex)
         {
             result = null;
-            error = "文件可能正被其他程序占用或无法读取：" + ex.Message;
+            error = Loc.F("load.err.io_error", ex.Message);
             kind = LoadFailureKind.AccessDenied;
             return false;
         }
@@ -112,7 +113,7 @@ public static class SkiaDecoder
             using var bmp = SKBitmap.Decode(data);
             if (bmp is null)
             {
-                error ??= "无法解码图片数据（格式不受支持或文件已损坏）";
+                error ??= Loc.T("load.err.decode_failed");
                 return false;
             }
             return FinishFromBitmap(bmp, maxDimension, out result);
@@ -171,7 +172,7 @@ public static class SkiaDecoder
         using var codec = SKCodec.Create(stream);
         if (codec is null)
         {
-            error = "无法识别图片编码（文件可能已损坏，或内容并不是这种格式）";
+            error = Loc.T("load.err.bad_codec");
             kind = LoadFailureKind.Corrupted;
             return false;
         }
@@ -179,13 +180,13 @@ public static class SkiaDecoder
         SKSizeI dims = new(codec.Info.Width, codec.Info.Height);
         if (dims.Width <= 0 || dims.Height <= 0)
         {
-            error = "图片尺寸无效";
+            error = Loc.T("load.err.bad_size");
             kind = LoadFailureKind.Corrupted;
             return false;
         }
         if ((long)dims.Width * dims.Height > MaxDecodePixels)
         {
-            error = $"图片尺寸过大（{dims.Width} × {dims.Height}），超过安全上限 {MaxDecodePixels / 1_000_000} 百万像素";
+            error = Loc.F("load.err.too_large", dims.Width, dims.Height, ((long)dims.Width * dims.Height / 1_000_000.0).ToString("0"), MaxDecodePixels / 1_000_000);
             kind = LoadFailureKind.TooLarge;
             return false;
         }
@@ -212,7 +213,7 @@ public static class SkiaDecoder
         var code = codec.GetPixels(info, bmp.GetPixels());
         if (code is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
         {
-            error = $"图片解码失败（{code}）";
+            error = Loc.F("load.err.codec_result", code);
             kind = LoadFailureKind.DecoderFailed;
             return false;
         }
@@ -296,7 +297,7 @@ public static class SkiaDecoder
         int rowBytes = w * 4;
         var bytes = new byte[rowBytes * h];
         var ptr = bmp.GetPixels();
-        if (ptr == IntPtr.Zero) throw new InvalidOperationException("图片解码结果为空");
+        if (ptr == IntPtr.Zero) throw new InvalidOperationException(Loc.T("load.err.empty_pixels"));
         if (bmp.RowBytes == rowBytes)
         {
             Marshal.Copy(ptr, bytes, 0, bytes.Length);

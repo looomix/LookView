@@ -16,7 +16,10 @@ internal static class Program
             {
                 case "--input" when i + 1 < args.Length: input = args[++i]; break;
                 case "--output" when i + 1 < args.Length: output = args[++i]; break;
-                case "--max-dim" when i + 1 < args.Length: int.TryParse(args[++i], out maxDim); break;
+                case "--max-dim" when i + 1 < args.Length:
+                    if (int.TryParse(args[++i], out int parsedMax) && parsedMax > 0)
+                        maxDim = parsedMax;
+                    break;
                 case "--theme" when i + 1 < args.Length: theme = args[++i]; break;
                 case "--layout" when i + 1 < args.Length: layout = args[++i]; break;
                 case "--list-layouts": listLayouts = true; break;

@@ -56,11 +56,11 @@ internal static class IntegrationDialog
         var cbRaster = Make(
             rasterInstalled ? Loc.T("int.cb_raster_on") : Loc.T("int.cb_raster_off"),
             svc.IsGroupRegistered(Packs.Raster), rasterInstalled,
-            rasterInstalled ? null : Loc.F("int.pack_missing_tip", "Raster"));
+            rasterInstalled ? null : Loc.F("int.pack_missing_tip", Packs.DisplayName(Packs.Raster)));
         var cbCad = Make(
             cadInstalled ? Loc.T("int.cb_cad_on") : Loc.T("int.cb_cad_off"),
             svc.IsGroupRegistered(Packs.Cad), cadInstalled,
-            cadInstalled ? null : Loc.F("int.pack_missing_tip", "Cad"));
+            cadInstalled ? null : Loc.F("int.pack_missing_tip", Packs.DisplayName(Packs.Cad)));
         var cbMenu = Make(Loc.T("int.cb_menu"), svc.IsContextMenuRegistered, true);
 
         foreach (var cb in new[] { cbImages, cbRaster, cbCad, cbMenu }) panel.Children.Add(cb);

@@ -18,7 +18,10 @@ internal static class Program
             {
                 case "--input" when i + 1 < args.Length: input = args[++i]; break;
                 case "--output" when i + 1 < args.Length: output = args[++i]; break;
-                case "--max-dim" when i + 1 < args.Length: int.TryParse(args[++i], out maxDim); break;
+                case "--max-dim" when i + 1 < args.Length:
+                    if (int.TryParse(args[++i], out int parsedMax) && parsedMax > 0)
+                        maxDim = parsedMax;
+                    break;
                 case "--version": Console.WriteLine("LookView.Ext.Raster 0.3.1"); return 0;
             }
         }
@@ -32,6 +35,7 @@ internal static class Program
             Console.Error.WriteLine("input file not found");
             return 66;
         }
+        maxDim = Math.Clamp(maxDim, 256, 12000);
 
         try
         {
