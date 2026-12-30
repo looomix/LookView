@@ -12,6 +12,8 @@ public sealed class AppSettings
     /// <summary>Show small key-cap badges on toolbar buttons.</summary>
     public bool ShowShortcutBadges { get; set; } = true;
     public string BackgroundMode { get; set; } = "checker"; // checker | dark | black | light
+    /// <summary>UI language code (zh-Hans, zh-Hant, en, ko, ja, ru, de, fr, es, ar); empty = auto/system.</summary>
+    public string Language { get; set; } = "";
     public double WindowWidth { get; set; } = 1280;
     public double WindowHeight { get; set; } = 820;
     /// <summary>Last window position in pixels; null when never saved (first run or corrupt).</summary>
@@ -71,6 +73,7 @@ public sealed class SettingsStore
             settings.ConfirmDelete = ReadBool(root, "confirmDelete", true);
             settings.ShowShortcutBadges = ReadBool(root, "showShortcutBadges", true);
             settings.BackgroundMode = ReadString(root, "backgroundMode", "checker") ?? "checker";
+            settings.Language = ReadString(root, "language", "") ?? "";
             settings.WindowWidth = ReadDouble(root, "windowWidth", 1280);
             settings.WindowHeight = ReadDouble(root, "windowHeight", 820);
             settings.WindowX = ReadInt(root, "windowX");
@@ -95,6 +98,8 @@ public sealed class SettingsStore
             if (settings.WindowX is null || settings.WindowY is null) { settings.WindowX = null; settings.WindowY = null; }
             if (settings.BackgroundMode is not ("checker" or "dark" or "black" or "light"))
                 settings.BackgroundMode = "checker";
+            if (!string.IsNullOrWhiteSpace(settings.Language))
+                settings.Language = Loc.Normalize(settings.Language);
         }
         catch (Exception ex)
         {
@@ -120,6 +125,7 @@ public sealed class SettingsStore
                 w.WriteBoolean("confirmDelete", s.ConfirmDelete);
                 w.WriteBoolean("showShortcutBadges", s.ShowShortcutBadges);
                 w.WriteString("backgroundMode", s.BackgroundMode);
+                w.WriteString("language", s.Language ?? "");
                 w.WriteNumber("windowWidth", Math.Round(s.WindowWidth));
                 w.WriteNumber("windowHeight", Math.Round(s.WindowHeight));
                 if (s.WindowX is int wx) w.WriteNumber("windowX", wx); else w.WriteNull("windowX");

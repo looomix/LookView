@@ -46,6 +46,7 @@
     </Canvas>
 
     <Grid RowDefinitions="48,Auto,Auto,*,Auto">
+      <Grid x:Name="MainContent" Grid.Row="0" Grid.RowSpan="5" RowDefinitions="48,Auto,Auto,*,Auto">
       <!-- 自定义标题栏 -->
       <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" Background="Transparent" PointerPressed="TitleBar_PointerPressed">
         <StackPanel Orientation="Horizontal" Spacing="10" Margin="26,0,0,0" VerticalAlignment="Center">
@@ -55,8 +56,8 @@
             <TextBlock x:Name="VersionChip" Text="Windows x64" FontSize="11" Foreground="#90A3BF" />
           </Border>
         </StackPanel>
-        <Button Grid.Column="1" Classes="chrome" Content="─" Click="Minimize_Click" ToolTip.Tip="最小化" />
-        <Button Grid.Column="2" Classes="chrome close" Content="✕" Click="Close_Click" ToolTip.Tip="关闭" Margin="0,0,6,0" />
+        <Button x:Name="MinButton" Grid.Column="1" Classes="chrome" Content="─" Click="Minimize_Click" ToolTip.Tip="最小化" />
+        <Button x:Name="CloseButton" Grid.Column="2" Classes="chrome close" Content="✕" Click="Close_Click" ToolTip.Tip="关闭" Margin="0,0,6,0" />
       </Grid>
 
       <!-- 标题与副标题 -->
@@ -115,6 +116,21 @@
           <Button x:Name="PrimaryButton" Grid.Column="2" Classes="primary" Content="立即安装" Click="Primary_Click" TabIndex="8" />
         </Grid>
       </Grid>
+      </Grid>
+
+      <!-- 首次启动：语言选择层（先选语言，再进入安装界面） -->
+      <Border x:Name="LanguageOverlay" Grid.Row="1" Grid.RowSpan="4" IsVisible="False"
+              Background="#F2080D18" Margin="0" Padding="48,24,48,34">
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="520" Spacing="10">
+          <Image x:Name="LangLogoImage" Width="64" Height="64" HorizontalAlignment="Center" />
+          <TextBlock x:Name="LangHeadline" Text="选择安装语言" FontSize="28" FontWeight="SemiBold" Foreground="#F6F9FF" HorizontalAlignment="Center" Margin="0,8,0,0" />
+          <TextBlock x:Name="LangSubtitle" Text="" FontSize="13" Foreground="#8B99B2" TextWrapping="Wrap" TextAlignment="Center" LineHeight="20" />
+          <TextBlock x:Name="LangLabel" Text="语言" FontSize="12" Foreground="#7F8EA8" Margin="0,18,0,0" />
+          <ComboBox x:Name="LanguageCombo" Height="44" FontSize="14" HorizontalAlignment="Stretch" />
+          <Button x:Name="LanguageContinueButton" Classes="primary" Content="继续" Click="LanguageContinue_Click" HorizontalAlignment="Center" MinWidth="180" Height="42" FontSize="14" Margin="0,18,0,0" />
+          <TextBlock x:Name="LangFootnote" Text="LookView" FontSize="11.5" Foreground="#5F6E87" HorizontalAlignment="Center" Margin="0,12,0,0" />
+        </StackPanel>
+      </Border>
     </Grid>
   </Grid>
 </Window>

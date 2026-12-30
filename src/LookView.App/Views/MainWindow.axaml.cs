@@ -120,6 +120,7 @@ public partial class MainWindow : Window
         InfoPanel.IsVisible = false;
 
         ApplyBackground();
+        ApplyLanguage();
         ApplyBadgeVisibility();
         UpdatePinVisual();
         RefreshEmptyPanel();
@@ -146,6 +147,89 @@ public partial class MainWindow : Window
         ViewportHost.PointerReleased += OnViewportPointerReleased;
         ViewportHost.PointerCaptureLost += (_, _) => EndPan();
         ViewportHost.DoubleTapped += OnViewportDoubleTapped;
+    }
+
+    // =====================================================================
+    // Localization
+    // =====================================================================
+
+    /// <summary>Refresh every visible caption/tooltip after the UI language changes.</summary>
+    private void ApplyLanguage()
+    {
+        try { FlowDirection = Loc.IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight; } catch { }
+
+        PinButton.Content = Loc.T("app.pin");
+        ToolTip.SetTip(PinButton, Loc.T("tip.min") + " / " + Loc.T("app.pin"));
+        ToolTip.SetTip(MinButton, Loc.T("tip.min"));
+        ToolTip.SetTip(MaxButton, Loc.T("tip.max"));
+        ToolTip.SetTip(CloseButton, Loc.T("tip.close"));
+
+        OpenText.Text = Loc.T("btn.open");
+        ToolTip.SetTip(OpenButton, Loc.T("tip.open"));
+        OpenFolderButton.Content = Loc.T("btn.folder");
+        ToolTip.SetTip(OpenFolderButton, Loc.T("tip.folder"));
+
+        PrevText.Text = Loc.T("btn.prev");
+        ToolTip.SetTip(PrevButton, Loc.T("tip.prev"));
+        NextText.Text = Loc.T("btn.next");
+        ToolTip.SetTip(NextButton, Loc.T("tip.next"));
+
+        ToolTip.SetTip(ZoomOutButton, Loc.T("tip.zoom_out"));
+        ToolTip.SetTip(ZoomInButton, Loc.T("tip.zoom_in"));
+        ToolTip.SetTip(ZoomLabel, Loc.T("tip.zoom_label"));
+        FitText.Text = Loc.T("btn.fit");
+        ToolTip.SetTip(FitButton, Loc.T("tip.fit"));
+        RotateText.Text = Loc.T("btn.rotate");
+        ToolTip.SetTip(RotateButton, Loc.T("tip.rotate"));
+        LayoutButton.Content = Loc.T("btn.layout");
+        ToolTip.SetTip(LayoutButton, Loc.T("tip.layout_cad"));
+        DeleteText.Text = Loc.T("btn.delete");
+        ToolTip.SetTip(DeleteButton, Loc.T("tip.delete"));
+        InfoText.Text = Loc.T("btn.info");
+        ToolTip.SetTip(InfoButton, Loc.T("tip.info"));
+        FullscreenText.Text = Loc.T("btn.fullscreen");
+        ToolTip.SetTip(FullscreenButton, Loc.T("tip.fullscreen"));
+        HelpText.Text = Loc.T("btn.help");
+        ToolTip.SetTip(HelpButton, Loc.T("tip.help"));
+        SettingsButton.Content = Loc.T("btn.settings");
+        ToolTip.SetTip(SettingsButton, Loc.T("tip.settings"));
+        ToolbarHint.Text = Loc.T("tip.toolbar_hint");
+
+        EmptyTagline.Text = Loc.T("empty.tagline");
+        EmptyOpenButton.Content = Loc.T("empty.open");
+        EmptyFolderButton.Content = Loc.T("empty.folder");
+        EmptyHelpButton.Content = Loc.T("empty.help");
+        EmptyDrop.Text = Loc.T("empty.drop");
+        EmptyBuiltin.Text = Loc.T("empty.builtin");
+        EmptyPacks.Text = Loc.T("empty.packs");
+        ToolTip.SetTip(PacksStatusButton, Loc.T("empty.packs_tip"));
+        RecentHeader.Text = Loc.T("empty.recent");
+        RecentClearButton.Content = Loc.T("empty.clear");
+        ToolTip.SetTip(RecentClearButton, Loc.T("empty.clear_tip"));
+
+        DropTitle.Text = Loc.T("drop.title");
+        DropSub.Text = Loc.T("drop.sub");
+
+        LoadingCancelButton.Content = Loc.T("loading.cancel");
+        ToolTip.SetTip(LoadingCancelButton, Loc.T("loading.cancel_tip"));
+        MessageHomeButton.Content = Loc.T("message.home");
+        ToolTip.SetTip(MessageHomeButton, Loc.T("message.home_tip"));
+
+        InfoHeader.Text = Loc.T("info.title");
+        InfoCopyPathButton.Content = Loc.T("info.copy");
+        ToolTip.SetTip(InfoCopyPathButton, Loc.T("info.copy_tip"));
+        InfoRevealButton.Content = Loc.T("info.reveal");
+        ToolTip.SetTip(InfoRevealButton, Loc.T("info.reveal_tip"));
+
+        if (!_hasImage)
+        {
+            TitleText.Text = Loc.T("empty.tagline");
+            StatusNav.Text = Loc.T("status.none");
+        }
+        UpdateAnimButton();
+        RefreshEmptyPanel();
+        UpdateToolbarState();
+        if (_hasImage) UpdateStatusRight();
     }
 
     // =====================================================================
@@ -274,7 +358,7 @@ public partial class MainWindow : Window
         try
         {
             HideLoading();
-            ShowToast("发生意外错误，已记录到日志：" + ex.Message, 4200);
+            ShowToast(Loc.F("toast.unexpected", ex.Message), 4200);
         }
         catch
         {
@@ -411,7 +495,7 @@ public partial class MainWindow : Window
                 _currentFileSize = 0;
                 MainImage.Source = null;
                 MainImage.IsVisible = false;
-                ShowLoadError(path, ImageLoadResult.Fail(LoadFailureKind.DecoderFailed, "加载时发生意外错误：" + ex.Message));
+                ShowLoadError(path, ImageLoadResult.Fail(LoadFailureKind.DecoderFailed, Loc.F("error.load_unexpected", ex.Message)));
                 try { EnsureNavigator(path); } catch { /* ignore */ }
                 UpdateAfterMissing();
             }
@@ -425,11 +509,11 @@ public partial class MainWindow : Window
         _loadStartedUtc = DateTime.UtcNow;
         var spec = FormatRegistry.Find(path);
         var ext = Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
-        LoadingTitle.Text = $"正在打开 {Path.GetFileName(path)}" + (ext.Length > 0 ? $"（{ext}）" : "");
+        LoadingTitle.Text = Loc.F("loading.opening", Path.GetFileName(path)) + (ext.Length > 0 ? $" ({ext})" : "");
         string hint = spec?.Pack switch
         {
-            Packs.Cad => "CAD 图纸：首次打开需要解析图纸并栅格化，请稍候",
-            Packs.Raster => "专业格式：由离线扩展包解码，大文件可能需要几秒",
+            Packs.Cad => Loc.T("loading.cad"),
+            Packs.Raster => Loc.T("loading.raster"),
             _ => "",
         };
         LoadingHint.Text = hint;
@@ -448,7 +532,7 @@ public partial class MainWindow : Window
     {
         if (!LoadingPanel.IsVisible) { _loadingTimer?.Stop(); return; }
         double sec = (DateTime.UtcNow - _loadStartedUtc).TotalSeconds;
-        LoadingElapsed.Text = sec >= 0.8 ? $"已用 {sec:0.0} 秒" : "";
+        LoadingElapsed.Text = sec >= 0.8 ? Loc.F("loading.elapsed", sec) : "";
         LoadingCancelButton.IsVisible = sec >= 1.0;
     }
 
@@ -473,7 +557,7 @@ public partial class MainWindow : Window
         {
             ShowEmptyState();
         }
-        ShowToast("已取消加载");
+        ShowToast(Loc.T("toast.load_cancelled"));
     }
 
     private void ApplyImage(DecodedPixels px, bool preserveView = false)
@@ -578,7 +662,7 @@ public partial class MainWindow : Window
             ScheduleTiles(0);
 
             var spec = FormatRegistry.Find(path);
-            var res = ImageLoadResult.Ok(overview, spec?.DisplayName ?? "图片");
+            var res = ImageLoadResult.Ok(overview, FormatRegistry.LocalizedDisplayName(spec));
             EnsureNavigator(path);
             UpdateAfterLoad(path, res, addToRecent);
             SchedulePreload();
@@ -878,8 +962,8 @@ public partial class MainWindow : Window
         EmptyPanel.IsVisible = true;
         InfoPanel.IsVisible = false;
         InfoContent.Children.Clear();
-        TitleText.Text = AppInfo.Tagline;
-        StatusNav.Text = "未打开图片";
+        TitleText.Text = Loc.T("empty.tagline");
+        StatusNav.Text = Loc.T("status.none");
         ToolTip.SetTip(StatusNav, null);
         StatusCenter.Text = "";
         StatusRight.Text = "";
@@ -916,11 +1000,11 @@ public partial class MainWindow : Window
             btn.Click += (_, _) => { if (btn.Tag is string p) _ = LoadFileAsync(p); };
 
             var reveal = new Button { Classes = { "mini" }, Content = "↗", Tag = path };
-            ToolTip.SetTip(reveal, "在资源管理器中显示");
+            ToolTip.SetTip(reveal, Loc.T("recent.reveal_tip"));
             reveal.Click += (_, _) => { if (reveal.Tag is string p) SystemActions.RevealInExplorer(p); };
 
             var remove = new Button { Classes = { "mini" }, Content = "✕", Tag = path };
-            ToolTip.SetTip(remove, "从「最近打开」中移除（不会删除文件）");
+            ToolTip.SetTip(remove, Loc.T("recent.remove_tip"));
             remove.Click += (_, _) =>
             {
                 if (remove.Tag is string p && _settings.RemoveRecent(p))
@@ -939,7 +1023,9 @@ public partial class MainWindow : Window
 
         bool raster = _paths.IsPackInstalled(Packs.Raster);
         bool cad = _paths.IsPackInstalled(Packs.Cad);
-        PacksStatusButton.Content = $"离线扩展包：专业格式 {(raster ? "已安装 ✓" : "未安装")}  ·  CAD 图纸 {(cad ? "已安装 ✓" : "未安装")}  · 点击管理 / 安装 ›";
+        PacksStatusButton.Content = Loc.F("pack.status_bar",
+            raster ? Loc.T("common.installed") : Loc.T("common.not_installed"),
+            cad ? Loc.T("common.installed") : Loc.T("common.not_installed"));
     }
 
     private void ShowPackNeeded(string path, ImageLoadResult result)
@@ -954,32 +1040,28 @@ public partial class MainWindow : Window
 
         string pack = result.RequiredPack ?? Packs.Cad;
         string packName = Packs.DisplayName(pack);
-        string formatName = result.FormatName ?? FormatRegistry.Find(path)?.DisplayName ?? "该格式";
+        string formatName = result.FormatName is not null
+            ? FormatRegistry.LocalizedDisplayName(FormatRegistry.Find(path))
+            : FormatRegistry.LocalizedDisplayName(FormatRegistry.Find(path));
+        if (result.FormatName is null && FormatRegistry.Find(path) is null) formatName = Loc.T("fmt.unknown");
         string packDir = Path.Combine(_paths.ExtensionsDir, pack);
         string exeName = pack == Packs.Cad ? "LookView.Ext.Cad.exe" : "LookView.Ext.Raster.exe";
 
         MessageIcon.Text = "包";
-        MessageTitle.Text = $"需要安装「{packName}」";
-        MessageBody.Text =
-            $"{Path.GetFileName(path)} 是 {formatName}。\n\n" +
-            $"LookView 内核保持轻量，这类格式由离线扩展包提供解码。\n" +
-            $"安装方法：打开发布页下载扩展包 → 解压到程序目录 → 点「重试」。\n\n" +
-            $"扩展包目录：{packDir}\n" +
-            $"（解压后 {exeName} 应直接位于该目录内）\n\n" +
-            $"发布页：{AppInfo.ReleasesUrl}\n\n" +
-            "扩展包完全离线、免费、不联网；安装后核心格式依旧秒开，不会拖慢启动速度。";
+        MessageTitle.Text = Loc.F("pack.needed_title", packName);
+        MessageBody.Text = Loc.F("pack.needed_body", Path.GetFileName(path), formatName, packDir, exeName, AppInfo.ReleasesUrl, AppInfo.Version);
 
         _messageAction = () => SystemActions.OpenUrl(AppInfo.ReleasesUrl);
         _messageSecondaryAction = () => SystemActions.OpenFolder(packDir, create: true);
         _messageTertiaryAction = () => _ = LoadFileAsync(path);
         _errorDetail = null;
-        MessageAction.Content = "下载扩展包（打开发布页）";
-        MessageSecondary.Content = "打开扩展包目录";
-        MessageTertiary.Content = "重试";
+        MessageAction.Content = Loc.T("action.download_pack");
+        MessageSecondary.Content = Loc.T("action.open_pack_dir");
+        MessageTertiary.Content = Loc.T("common.retry");
         MessagePanel.IsVisible = true;
 
         TitleText.Text = Path.GetFileName(path);
-        StatusNav.Text = "需要扩展包";
+        StatusNav.Text = Loc.T("status.pack_needed");
         StatusCenter.Text = "";
         StatusRight.Text = "";
     }
@@ -996,30 +1078,30 @@ public partial class MainWindow : Window
 
         var (title, suggestion) = result.FailureKind switch
         {
-            LoadFailureKind.NotFound => ("找不到这个文件", "文件可能已被移动、重命名或删除。可以点「在文件夹中显示」查看，或返回起始页重新选择。"),
-            LoadFailureKind.AccessDenied => ("没有权限读取这个文件", "文件可能正被其他程序独占打开，或当前账户没有读取权限。请关闭占用它的程序后点「重试」。"),
-            LoadFailureKind.Unsupported => ("不支持的格式", "LookView 目前不能打开这种文件，请换一个文件试试。"),
-            LoadFailureKind.TooLarge => ("图片尺寸过大，已停止解码", "为保护内存，超过安全上限（2.5 亿像素）的图片不会整张解码。可以先用其他工具缩小尺寸后再打开。"),
-            LoadFailureKind.Corrupted => ("文件可能已损坏或格式不符", "文件内容无法按该格式解析：可能下载不完整、被截断，或扩展名与实际内容不一致。试试重新获取该文件。"),
-            LoadFailureKind.Timeout => ("解析超时，已中止", "图纸或专业格式处理时间过长，已停止本次加载。文件可能过于复杂，可以点「重试」再试一次。"),
-            LoadFailureKind.ExtensionHost => ("扩展包处理失败", "离线扩展包返回了错误。可以点「重试」，并确认扩展包完整解压在程序目录的 extensions 文件夹下。"),
-            _ => ("无法打开这张图片", "解码器处理时出错了。可以点「重试」，或换一个文件试试。"),
+            LoadFailureKind.NotFound => (Loc.T("err.notfound.title"), Loc.T("err.notfound.body")),
+            LoadFailureKind.AccessDenied => (Loc.T("err.access.title"), Loc.T("err.access.body")),
+            LoadFailureKind.Unsupported => (Loc.T("err.unsupported.title"), Loc.T("err.unsupported.body")),
+            LoadFailureKind.TooLarge => (Loc.T("err.toolarge.title"), Loc.T("err.toolarge.body")),
+            LoadFailureKind.Corrupted => (Loc.T("err.corrupted.title"), Loc.T("err.corrupted.body")),
+            LoadFailureKind.Timeout => (Loc.T("err.timeout.title"), Loc.T("err.timeout.body")),
+            LoadFailureKind.ExtensionHost => (Loc.T("err.ext.title"), Loc.T("err.ext.body")),
+            _ => (Loc.T("err.default.title"), Loc.T("err.default.body")),
         };
 
         MessageIcon.Text = result.FailureKind == LoadFailureKind.Timeout ? "⏱" : "!";
         MessageTitle.Text = title;
         _errorDetail = $"[{result.FailureKind}] {path}\n{result.Error ?? ""}";
-        MessageBody.Text = $"{Path.GetFileName(path)}\n\n{suggestion}\n\n错误详情：{result.Error ?? "未知错误"}";
+        MessageBody.Text = $"{Path.GetFileName(path)}\n\n{suggestion}\n\n" + Loc.F("error.detail", result.Error ?? Loc.T("error.unknown"));
         _messageAction = () => _ = LoadFileAsync(path);
         _messageSecondaryAction = () => SystemActions.RevealInExplorer(path);
         _messageTertiaryAction = CopyErrorDetail;
-        MessageAction.Content = "重试";
-        MessageSecondary.Content = "在文件夹中显示";
-        MessageTertiary.Content = "复制错误详情";
+        MessageAction.Content = Loc.T("common.retry");
+        MessageSecondary.Content = Loc.T("action.reveal");
+        MessageTertiary.Content = Loc.T("action.copy_error");
         MessagePanel.IsVisible = true;
 
         TitleText.Text = Path.GetFileName(path);
-        StatusNav.Text = "打开失败";
+        StatusNav.Text = Loc.T("status.open_failed");
         StatusCenter.Text = "";
         StatusRight.Text = "";
     }
@@ -1027,7 +1109,7 @@ public partial class MainWindow : Window
     private void CopyErrorDetail()
     {
         if (_errorDetail is null) return;
-        _ = CopyTextAsync(_errorDetail, "已复制错误详情");
+        _ = CopyTextAsync(_errorDetail, Loc.T("toast.copied_error"));
     }
 
     private async Task CopyTextAsync(string text, string okMessage)
@@ -1042,7 +1124,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Log.Warn("复制失败: " + ex.Message);
-            ShowToast("复制失败：" + ex.Message);
+            ShowToast(Loc.F("toast.copy_failed", ex.Message));
         }
     }
 
@@ -1068,8 +1150,8 @@ public partial class MainWindow : Window
         var fi = new FileInfo(_currentPath);
         string name = fi.Name;
         string dir = fi.DirectoryName ?? "";
-        string sizeText = "无法读取";
-        string modifiedText = "无法读取";
+        string sizeText = Loc.T("info.unreadable");
+        string modifiedText = Loc.T("info.unreadable");
         try
         {
             sizeText = FormatSize(fi.Length);
@@ -1079,31 +1161,32 @@ public partial class MainWindow : Window
         {
             Log.Warn("读取文件信息失败: " + ex.Message);
         }
-        AddInfoSection("文件");
-        AddInfoRow("文件名", name);
-        AddInfoRow("格式", $"{result.FormatName}（{Path.GetExtension(_currentPath).TrimStart('.').ToUpperInvariant()}）");
-        AddInfoRow("大小", sizeText);
-        AddInfoRow("修改时间", modifiedText);
-        AddInfoRow("路径", dir);
+        AddInfoSection(Loc.T("info.sec.file"));
+        AddInfoRow(Loc.T("info.name"), name);
+        string fmt = FormatRegistry.LocalizedDisplayName(FormatRegistry.Find(_currentPath));
+        AddInfoRow(Loc.T("info.format"), Loc.F("info.format_value", fmt, Path.GetExtension(_currentPath).TrimStart('.').ToUpperInvariant()));
+        AddInfoRow(Loc.T("info.size"), sizeText);
+        AddInfoRow(Loc.T("info.modified"), modifiedText);
+        AddInfoRow(Loc.T("info.path"), dir);
 
-        AddInfoSection("图像");
-        AddInfoRow("尺寸", $"{_imgW} × {_imgH}");
-        AddInfoRow("像素", $"{_imgW * (long)_imgH / 1_000_000.0:0.0} MP");
-        AddInfoRow("解码", result.Decoder ?? "Skia");
+        AddInfoSection(Loc.T("info.sec.image"));
+        AddInfoRow(Loc.T("info.dimensions"), $"{_imgW} × {_imgH}");
+        AddInfoRow(Loc.T("info.pixels"), $"{_imgW * (long)_imgH / 1_000_000.0:0.0} MP");
+        AddInfoRow(Loc.T("info.decoder"), result.Decoder ?? "Skia");
         if (_tiled is not null)
         {
             var s = _tiled.FinestLevelScale;
-            AddInfoRow("加载方式", s > 1.001
-                ? $"分块加载（最细有效 {100 / s:0}%，放大到 100% 时为插值显示）"
-                : "分块加载（1:1 像素）");
+            AddInfoRow(Loc.T("info.loading"), s > 1.001
+                ? Loc.F("info.tiled_approx", 100 / s)
+                : Loc.T("info.tiled_exact"));
         }
         if (result.Animation is { IsAnimated: true } anim)
         {
-            string loops = anim.LoopCount == 0 ? "无限循环" : $"播放 {anim.LoopCount} 次";
+            string loops = anim.LoopCount == 0 ? Loc.T("info.loop_infinite") : Loc.F("info.loop_times", anim.LoopCount);
             double totalSec = anim.DelaysMs.Sum() / 1000.0;
-            AddInfoRow("动画", $"{anim.Frames.Count} 帧 · {loops} · 总时长 {totalSec:0.0} 秒");
+            AddInfoRow(Loc.T("info.anim"), Loc.F("info.anim_value", anim.Frames.Count, loops, totalSec));
             if (anim.Truncated)
-                AddInfoRow("提示", $"帧数超过上限，仅载入前 {anim.Frames.Count} 帧");
+                AddInfoRow(Loc.T("info.hint"), Loc.F("info.anim_truncated", anim.Frames.Count));
         }
 
         try
@@ -1111,7 +1194,7 @@ public partial class MainWindow : Window
             var exif = ExifReader.Read(_currentPath);
             if (exif.Count > 0)
             {
-                AddInfoSection("拍摄信息 (EXIF)");
+                AddInfoSection(Loc.T("info.sec.exif"));
                 foreach (var e in exif) AddInfoRow(e.Label, e.Value);
             }
         }
@@ -1298,7 +1381,7 @@ public partial class MainWindow : Window
             (_panX, _panY) = (-_panY, _panX);
             ApplyTransform();
         }
-        ShowToast(_rotation == 0 ? "已转回正向（0°）" : $"顺时针旋转 90°（当前 {_rotation}°）");
+        ShowToast(_rotation == 0 ? Loc.T("toast.rotated_zero") : Loc.F("toast.rotated", _rotation));
     }
 
     private void OnWheel(object? sender, PointerWheelEventArgs e)
@@ -1446,21 +1529,21 @@ public partial class MainWindow : Window
             try { BlitFrame(_animBitmap, anim.Frames[0]); }
             catch (Exception ex) { Log.Warn("动画重播失败: " + ex.Message); }
             ScheduleAnimTick();
-            ShowToast("重播动图");
+            ShowToast(Loc.T("toast.anim_replay"));
         }
         else if (_animPaused)
         {
             _animPaused = false;
             _animPlaying = true;
             ScheduleAnimTick();
-            ShowToast("继续播放");
+            ShowToast(Loc.T("toast.anim_resume"));
         }
         else
         {
             _animPaused = true;
             _animPlaying = false;
             _animTimer?.Stop();
-            ShowToast("已暂停动图（空格继续）");
+            ShowToast(Loc.T("toast.anim_pause"));
         }
         UpdateAnimButton();
         UpdateStatusRight();
@@ -1471,8 +1554,8 @@ public partial class MainWindow : Window
         bool animated = _animation is { IsAnimated: true };
         AnimButton.IsVisible = animated && _hasImage;
         if (!animated) return;
-        AnimButton.Content = _animFinished ? "↻ 重播" : _animPaused ? "▶ 继续" : "⏸ 暂停";
-        ToolTip.SetTip(AnimButton, _animFinished ? "重播动图 (空格)" : _animPaused ? "继续播放 (空格)" : "暂停动图 (空格)");
+        AnimButton.Content = _animFinished ? "↻ " + Loc.T("anim.replay") : _animPaused ? "▶ " + Loc.T("anim.resume") : "⏸ " + Loc.T("anim.pause");
+        ToolTip.SetTip(AnimButton, _animFinished ? Loc.T("tip.anim_replay") : _animPaused ? Loc.T("tip.anim_resume") : Loc.T("tip.anim_pause"));
     }
 
     private static void BlitFrame(WriteableBitmap target, DecodedPixels px)
@@ -1518,14 +1601,14 @@ public partial class MainWindow : Window
     {
         if (_navigator is null || _navigator.Count == 0)
         {
-            ShowToast("当前文件夹里没有可浏览的图片");
+            ShowToast(Loc.T("toast.nav_empty"));
             return;
         }
         int from = _currentPath is null ? -1 : _navigator.IndexOf(_currentPath);
         int idx = _navigator.NeighbourIndex(from, delta, _settings.LoopNavigation);
         if (idx < 0)
         {
-            ShowToast(delta > 0 ? "已经是最后一张" : "已经是第一张");
+            ShowToast(delta > 0 ? Loc.T("toast.last") : Loc.T("toast.first"));
             return;
         }
         var path = _navigator.FileAt(idx);
@@ -1610,7 +1693,7 @@ public partial class MainWindow : Window
         var spec = FormatRegistry.Find(_currentPath);
         if (spec is null || spec.Pack != Packs.Cad)
         {
-            ShowToast("只有 CAD 图纸支持切换布局");
+            ShowToast(Loc.T("toast.layout_cad_only"));
             return;
         }
 
@@ -1638,7 +1721,7 @@ public partial class MainWindow : Window
             {
                 if (_cadLayouts.Count == 0)
                 {
-                    ShowToast("这张图纸没有其他布局（仅模型空间）");
+                    ShowToast(Loc.T("toast.layout_none"));
                     return;
                 }
                 next = _cadLayouts[0];
@@ -1654,7 +1737,7 @@ public partial class MainWindow : Window
             var total = _cadLayouts.Count + 1;
             var pos = next is null ? 1 : _cadLayouts.FindIndex(x => string.Equals(x, next, StringComparison.OrdinalIgnoreCase)) + 2;
             UpdateToolbarState();
-            ShowToast(next is null ? $"模型空间（{pos}/{total}）" : $"布局：{next}（{pos}/{total}）");
+            ShowToast(next is null ? Loc.F("toast.model_space", pos, total) : Loc.F("toast.layout", next, pos, total));
             bool loaded = await LoadFileAsync(path, addToRecent: false, preserveView: true);
             if (!loaded && string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase))
             {
@@ -1689,10 +1772,10 @@ public partial class MainWindow : Window
         string[] ExtsForPack(string pack) => FormatRegistry.AllExtensions.Where(e => FormatRegistry.Find("x" + e)?.Pack == pack).ToArray();
         var filters = new List<FilePickerFileType>
         {
-            MakeFilter("所有支持的图片与图纸", FormatRegistry.AllExtensions),
-            MakeFilter("日常图片（JPG / PNG / GIF / WebP / BMP / ICO / SVG）", ExtsForPack(Packs.Core)),
-            MakeFilter("专业格式（TIFF / PSD / HEIC / AVIF / JXL / EXR / RAW…）", ExtsForPack(Packs.Raster)),
-            MakeFilter("CAD 图纸（DWG / DXF）", ExtsForPack(Packs.Cad)),
+            MakeFilter(Loc.T("picker.all"), FormatRegistry.AllExtensions),
+            MakeFilter(Loc.T("picker.core"), ExtsForPack(Packs.Core)),
+            MakeFilter(Loc.T("picker.raster"), ExtsForPack(Packs.Raster)),
+            MakeFilter(Loc.T("picker.cad"), ExtsForPack(Packs.Cad)),
             FilePickerFileTypes.All,
         };
 
@@ -1700,7 +1783,7 @@ public partial class MainWindow : Window
         if (start is not null && !Directory.Exists(start)) start = null;
         var options = new FilePickerOpenOptions
         {
-            Title = "打开图片或图纸（可多选）",
+            Title = Loc.T("picker.open_title"),
             AllowMultiple = true,
             FileTypeFilter = filters,
             SuggestedStartLocation = start is not null ? await top.StorageProvider.TryGetFolderFromPathAsync(start) : null,
@@ -1732,7 +1815,7 @@ public partial class MainWindow : Window
         var nav = FileNavigator.Load(dir, _settings.SortMode);
         if (nav.Count == 0)
         {
-            ShowToast("这个文件夹里没有支持的图片或图纸");
+            ShowToast(Loc.T("toast.dir_empty"));
             return;
         }
         _adHocNavigator = false;
@@ -1749,7 +1832,7 @@ public partial class MainWindow : Window
         if (start is not null && !Directory.Exists(start)) start = null;
         var folders = await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
-            Title = "选择文件夹（浏览其中的图片）",
+            Title = Loc.T("picker.folder_title"),
             AllowMultiple = false,
             SuggestedStartLocation = start is not null ? await top.StorageProvider.TryGetFolderFromPathAsync(start) : null,
         });
@@ -1784,8 +1867,8 @@ public partial class MainWindow : Window
 
         if (_settings.ConfirmDelete)
         {
-            var (ok, dontAsk) = await Dialogs.ConfirmAsync(this, "移到回收站", $"把「{name}」移到回收站？", "移到回收站", "取消",
-                "文件会进入系统回收站，需要时可以从回收站还原。", "以后不再询问（可在 设置 → 浏览 中重新开启）");
+            var (ok, dontAsk) = await Dialogs.ConfirmAsync(this, Loc.T("delete.title"), Loc.F("delete.msg", name), Loc.T("delete.ok"), Loc.T("common.cancel"),
+                Loc.T("delete.hint"), Loc.T("delete.check"));
             if (!ok) return;
             if (dontAsk)
             {
@@ -1803,13 +1886,13 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Log.Warn("删除失败: " + ex.Message);
-            ShowToast("移到回收站失败：" + ex.Message);
+            ShowToast(Loc.F("toast.delete_failed", ex.Message));
             return;
         }
 
         _settings.RemoveRecent(path);
         _settingsStore.Save(_settings);
-        ShowToast($"已移到回收站：{name}（可从回收站还原）");
+        ShowToast(Loc.F("toast.deleted", name));
 
         if (_navigator is not null)
         {
@@ -1838,8 +1921,8 @@ public partial class MainWindow : Window
         if (_currentPath is null || !_hasImage) return;
         var oldPath = _currentPath;
         var oldName = Path.GetFileName(oldPath);
-        var newName = await Dialogs.PromptAsync(this, "重命名", "输入新的文件名：", oldName,
-            "只写主名时会自动保留 " + Path.GetExtension(oldPath) + "；按 Enter 确定，Esc 取消。",
+        var newName = await Dialogs.PromptAsync(this, Loc.T("rename.title"), Loc.T("rename.msg"), oldName,
+            Loc.F("rename.hint", Path.GetExtension(oldPath)),
             input => FileNameRules.Validate(input, oldName, out _));
         if (string.IsNullOrWhiteSpace(newName)) return;
 
@@ -1855,16 +1938,16 @@ public partial class MainWindow : Window
 
         if (FileNameRules.ChangesExtension(oldName, newName))
         {
-            var (ok, _) = await Dialogs.ConfirmAsync(this, "修改扩展名",
-                $"把扩展名从「{Path.GetExtension(oldName)}」改为「{Path.GetExtension(newName)}」？", "仍然重命名", "取消",
-                "LookView 会按新的扩展名识别文件；文件内容不会转换，改成不匹配的扩展名可能导致无法打开。");
+            var (ok, _) = await Dialogs.ConfirmAsync(this, Loc.T("rename.ext_title"),
+                Loc.F("rename.ext_msg", Path.GetExtension(oldName), Path.GetExtension(newName)), Loc.T("rename.ext_ok"), Loc.T("common.cancel"),
+                Loc.T("rename.ext_hint"));
             if (!ok) return;
             if (!string.Equals(oldPath, _currentPath, StringComparison.OrdinalIgnoreCase)) return;
         }
 
         if (!caseOnlyRename && File.Exists(dest))
         {
-            await Dialogs.ShowMessageAsync(this, "重命名失败", "目标文件已存在", $"同一文件夹里已经有「{newName}」。请换一个名字再试。", 440, 220);
+            await Dialogs.ShowMessageAsync(this, Loc.T("rename.fail_title"), Loc.T("rename.exists_heading"), Loc.F("rename.exists_body", newName), 440, 220);
             return;
         }
 
@@ -1892,14 +1975,14 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Log.Warn("重命名失败: " + ex.Message);
-            await Dialogs.ShowMessageAsync(this, "重命名失败", "无法重命名文件",
-                $"「{oldName}」→「{newName}」失败：\n{ex.Message}\n\n可能原因：文件正被其他程序占用、目标已存在或没有权限。", 460, 240);
+            await Dialogs.ShowMessageAsync(this, Loc.T("rename.fail_title"), Loc.T("rename.error_heading"),
+                Loc.F("rename.error_body", oldName, newName, ex.Message), 460, 240);
             return;
         }
 
         _settings.RemoveRecent(oldPath);
         _adHocNavigator = false;
-        ShowToast("已重命名：" + newName);
+        ShowToast(Loc.F("toast.renamed", newName));
         _currentPath = null;
         _navigator = null;
         _loadGeneration++;
@@ -1916,17 +1999,17 @@ public partial class MainWindow : Window
     {
         if (_currentPath is null)
         {
-            ShowToast("还没有打开图片");
+            ShowToast(Loc.T("toast.no_image"));
             return;
         }
-        _ = CopyTextAsync(_currentPath, "已复制文件路径");
+        _ = CopyTextAsync(_currentPath, Loc.T("toast.copied_path"));
     }
 
     private void RevealCurrent()
     {
         if (_currentPath is null)
         {
-            ShowToast("还没有打开图片");
+            ShowToast(Loc.T("toast.no_image"));
             return;
         }
         SystemActions.RevealInExplorer(_currentPath);
@@ -1952,10 +2035,10 @@ public partial class MainWindow : Window
         RotateButton.IsEnabled = has;
         bool cad = has && _currentPath is not null && FormatRegistry.Find(_currentPath)?.Pack == Packs.Cad;
         LayoutButton.IsEnabled = cad;
-        LayoutButton.Content = cad ? (_cadLayout is null ? "布局：模型" : $"布局：{_cadLayout}") : "布局";
+        LayoutButton.Content = cad ? (_cadLayout is null ? Loc.T("layout.model") : Loc.F("status.layout", _cadLayout)) : Loc.T("btn.layout");
         ToolTip.SetTip(LayoutButton, cad
-            ? $"当前：{_cadLayout ?? "模型空间"}。点击切换 模型空间 / 图纸布局 (L)"
-            : "CAD 图纸：切换 模型空间 / 图纸布局 (L)");
+            ? Loc.F("layout.tip_current", _cadLayout ?? Loc.T("layout.model_space"))
+            : Loc.T("tip.layout_cad"));
         DeleteButton.IsEnabled = has && _currentPath is not null;
         InfoButton.IsEnabled = has;
         FullscreenButton.IsEnabled = has;
@@ -1968,18 +2051,18 @@ public partial class MainWindow : Window
         if (_navigator is not null && _navigatorIndex >= 0)
         {
             StatusNav.Text = $"{_navigatorIndex + 1} / {_navigator.Count}";
-            ToolTip.SetTip(StatusNav, $"当前文件夹：{_navigator.Directory}");
+            ToolTip.SetTip(StatusNav, Loc.F("status.folder_tip", _navigator.Directory));
         }
         else if (_navigator is not null && _navigator.Count > 0)
         {
             // The file is open but not part of the browsable list (hidden file, excluded directory, list out of date…).
-            StatusNav.Text = "不在当前列表";
-            ToolTip.SetTip(StatusNav, $"当前文件夹：{_navigator.Directory}（共 {_navigator.Count} 张可浏览）");
+            StatusNav.Text = Loc.T("status.not_in_list");
+            ToolTip.SetTip(StatusNav, Loc.F("status.folder_count_tip", _navigator.Directory, _navigator.Count));
         }
         else if (_hasImage)
         {
             StatusNav.Text = "1 / 1";
-            ToolTip.SetTip(StatusNav, _currentPath is not null ? $"当前文件夹：{Path.GetDirectoryName(_currentPath)}" : null);
+            ToolTip.SetTip(StatusNav, _currentPath is not null ? Loc.F("status.folder_tip", Path.GetDirectoryName(_currentPath)) : null);
         }
 
         if (!_hasImage)
@@ -2004,14 +2087,14 @@ public partial class MainWindow : Window
         if (_currentFileSize > 0) sb.Append($"  ·  {FormatSize(_currentFileSize)}");
         sb.Append($"  ·  {Math.Round(_zoom * 100)}%");
         if (_tiled is not null && _tiled.FinestLevelScale > 1.001)
-            sb.Append($"（细节 {100 / _tiled.FinestLevelScale:0}%）");
+            sb.Append(Loc.F("status.detail_pct", 100 / _tiled.FinestLevelScale));
         if (_rotation != 0) sb.Append($"  ·  ↻ {_rotation}°");
         if (_currentPath is not null && FormatRegistry.Find(_currentPath)?.Pack == Packs.Cad)
-            sb.Append($"  ·  布局：{_cadLayout ?? "模型空间"}");
+            sb.Append("  ·  " + Loc.F("status.layout", _cadLayout ?? Loc.T("layout.model_space")));
         if (_animation is { IsAnimated: true } anim)
         {
-            string state = _animFinished ? "已播完" : _animPaused ? "已暂停" : "播放中";
-            sb.Append($"  ·  动图 {anim.Frames.Count} 帧（{state}）");
+            string state = _animFinished ? Loc.T("anim.finished") : _animPaused ? Loc.T("anim.paused") : Loc.T("anim.playing");
+            sb.Append("  ·  " + Loc.F("status.anim", anim.Frames.Count, state));
         }
         StatusRight.Text = sb.ToString();
     }
@@ -2117,8 +2200,8 @@ public partial class MainWindow : Window
             _navigatorIndex = current is not null ? _navigator.IndexOf(current) : -1;
             UpdateStatus();
         }
-        string name = mode switch { SortMode.Modified => "修改时间", SortMode.Size => "文件大小", _ => "名称（自然排序）" };
-        ShowToast("排序方式：" + name);
+        string name = mode switch { SortMode.Modified => Loc.T("sort.modified"), SortMode.Size => Loc.T("sort.size"), _ => Loc.T("sort.name") };
+        ShowToast(Loc.F("toast.sort", name));
     }
 
     private void SetBackgroundMode(string mode)
@@ -2144,7 +2227,7 @@ public partial class MainWindow : Window
             RootGrid.RowDefinitions[1].Height = new GridLength(0);
             RootGrid.RowDefinitions[3].Height = new GridLength(0);
             InfoPanel.IsVisible = false;
-            ShowToast("全屏浏览中：滚轮缩放，F11 或 Esc 退出");
+            ShowToast(Loc.T("toast.fullscreen"));
         }
         else
         {
@@ -2184,7 +2267,7 @@ public partial class MainWindow : Window
         _settings.AlwaysOnTop = Topmost;
         UpdatePinVisual();
         SaveSettings();
-        if (showToast) ShowToast(Topmost ? "窗口已置顶（P）" : "已取消置顶（P）");
+        if (showToast) ShowToast(Topmost ? Loc.T("toast.pinned") : Loc.T("toast.unpinned"));
     }
 
     private void Pin_Click(object? sender, RoutedEventArgs e) => TogglePin();
@@ -2221,12 +2304,12 @@ public partial class MainWindow : Window
         double fitW = rotatedFit ? _imgH : _imgW;
         double fitH = rotatedFit ? _imgW : _imgH;
         double fitPct = Math.Min(1.0, Math.Min(ViewportHost.Bounds.Width / Math.Max(1, fitW), ViewportHost.Bounds.Height / Math.Max(1, fitH))) * 100;
-        Add($"适应窗口 ({Math.Round(fitPct)}%)  [0]", FitToWindow);
+        Add(Loc.F("zoom.fit", Math.Round(fitPct)), FitToWindow);
         menu.Items.Add(new Separator());
         foreach (double p in new[] { 0.25, 0.5, 1.0, 2.0, 4.0, 8.0 })
         {
             double target = p;
-            Add(p == 1.0 ? "100% 原始大小  [1]" : $"{p * 100:0}%", () => SetZoomPercent(target));
+            Add(p == 1.0 ? Loc.T("zoom.actual") : Loc.F("scale.percent", $"{p * 100:0}"), () => SetZoomPercent(target));
         }
         menu.ShowAt(ZoomLabel);
     }
@@ -2253,7 +2336,7 @@ public partial class MainWindow : Window
         {
             SaveSettings();
             RefreshEmptyPanel();
-            ShowToast("已清空「最近打开」记录（不会删除文件）");
+            ShowToast(Loc.T("toast.recent_cleared"));
         }
     }
 
@@ -2296,8 +2379,23 @@ public partial class MainWindow : Window
 
     private async Task OpenSettingsDialogAsync()
     {
-        await SettingsDialog.ShowAsync(this, _paths, _settings, ApplySettingsChanged, ChangeSortMode);
-        ApplySettingsChanged();
+        while (true)
+        {
+            string? changedLanguage = null;
+            await SettingsDialog.ShowAsync(this, _paths, _settings, ApplySettingsChanged, ChangeSortMode, async code =>
+            {
+                changedLanguage = code;
+                _settings.Language = code;
+                Loc.SetLanguage(code);
+                SaveSettings();
+                ApplyLanguage();
+                await Task.CompletedTask;
+            });
+            ApplySettingsChanged();
+            if (changedLanguage is null) break;
+            // Let the closed modal finish unwinding before opening the freshly localized dialog again.
+            await Task.Delay(80);
+        }
     }
 
     private static string ShellIntegrationStatusSuffix()
@@ -2305,7 +2403,7 @@ public partial class MainWindow : Window
         try
         {
             if (!ShellIntegration.IsSupported) return "";
-            return new ShellIntegration().IsAnyRegistered ? "（已登记）" : "（未登记）";
+            return new ShellIntegration().IsAnyRegistered ? Loc.T("menu.registered") : Loc.T("menu.unregistered");
         }
         catch { return ""; }
     }
@@ -2335,52 +2433,52 @@ public partial class MainWindow : Window
             return mi;
         }
 
-        menu.Items.Add(Item("全部设置…", () => _ = OpenSettingsDialogAsync(), new KeyGesture(Key.OemComma, KeyModifiers.Control)));
+        menu.Items.Add(Item(Loc.T("menu.settings_all"), () => _ = OpenSettingsDialogAsync(), new KeyGesture(Key.OemComma, KeyModifiers.Control)));
         menu.Items.Add(new Separator());
 
-        var sort = new MenuItem { Header = "排序方式" };
-        sort.Items.Add(RadioItem("名称（自然排序）", "sort", _settings.SortMode == SortMode.Name, () => ChangeSortMode(SortMode.Name)));
-        sort.Items.Add(RadioItem("修改时间", "sort", _settings.SortMode == SortMode.Modified, () => ChangeSortMode(SortMode.Modified)));
-        sort.Items.Add(RadioItem("文件大小", "sort", _settings.SortMode == SortMode.Size, () => ChangeSortMode(SortMode.Size)));
+        var sort = new MenuItem { Header = Loc.T("menu.sort") };
+        sort.Items.Add(RadioItem(Loc.T("sort.name"), "sort", _settings.SortMode == SortMode.Name, () => ChangeSortMode(SortMode.Name)));
+        sort.Items.Add(RadioItem(Loc.T("sort.modified"), "sort", _settings.SortMode == SortMode.Modified, () => ChangeSortMode(SortMode.Modified)));
+        sort.Items.Add(RadioItem(Loc.T("sort.size"), "sort", _settings.SortMode == SortMode.Size, () => ChangeSortMode(SortMode.Size)));
         menu.Items.Add(sort);
 
-        menu.Items.Add(CheckItem("循环翻页", _settings.LoopNavigation, () =>
+        menu.Items.Add(CheckItem(Loc.T("menu.loop"), _settings.LoopNavigation, () =>
         {
             _settings.LoopNavigation = !_settings.LoopNavigation;
             SaveSettings();
-            ShowToast("循环翻页：" + (_settings.LoopNavigation ? "开" : "关"));
+            ShowToast(_settings.LoopNavigation ? Loc.T("toast.loop_on") : Loc.T("toast.loop_off"));
         }));
-        menu.Items.Add(CheckItem("显示信息面板", _infoVisible, ToggleInfo));
-        menu.Items.Add(CheckItem("窗口置顶", Topmost, () => TogglePin()));
-        menu.Items.Add(CheckItem("删除前确认", _settings.ConfirmDelete, () =>
+        menu.Items.Add(CheckItem(Loc.T("menu.info"), _infoVisible, ToggleInfo));
+        menu.Items.Add(CheckItem(Loc.T("menu.topmost"), Topmost, () => TogglePin()));
+        menu.Items.Add(CheckItem(Loc.T("menu.confirm_delete"), _settings.ConfirmDelete, () =>
         {
             _settings.ConfirmDelete = !_settings.ConfirmDelete;
             SaveSettings();
-            ShowToast("删除前确认：" + (_settings.ConfirmDelete ? "开" : "关"));
+            ShowToast(_settings.ConfirmDelete ? Loc.T("toast.confirm_on") : Loc.T("toast.confirm_off"));
         }));
 
-        var bg = new MenuItem { Header = "画布背景" };
-        bg.Items.Add(RadioItem("棋盘格（透明底）", "bg", _settings.BackgroundMode == "checker", () => SetBackgroundMode("checker")));
-        bg.Items.Add(RadioItem("深灰", "bg", _settings.BackgroundMode == "dark", () => SetBackgroundMode("dark")));
-        bg.Items.Add(RadioItem("纯黑", "bg", _settings.BackgroundMode == "black", () => SetBackgroundMode("black")));
-        bg.Items.Add(RadioItem("浅灰", "bg", _settings.BackgroundMode == "light", () => SetBackgroundMode("light")));
+        var bg = new MenuItem { Header = Loc.T("menu.bg") };
+        bg.Items.Add(RadioItem(Loc.T("menu.bg_checker"), "bg", _settings.BackgroundMode == "checker", () => SetBackgroundMode("checker")));
+        bg.Items.Add(RadioItem(Loc.T("menu.bg_dark"), "bg", _settings.BackgroundMode == "dark", () => SetBackgroundMode("dark")));
+        bg.Items.Add(RadioItem(Loc.T("menu.bg_black"), "bg", _settings.BackgroundMode == "black", () => SetBackgroundMode("black")));
+        bg.Items.Add(RadioItem(Loc.T("menu.bg_light"), "bg", _settings.BackgroundMode == "light", () => SetBackgroundMode("light")));
         menu.Items.Add(bg);
         menu.Items.Add(new Separator());
 
-        menu.Items.Add(Item("离线扩展包管理…", () => _ = OpenPacksDialogAsync()));
+        menu.Items.Add(Item(Loc.T("menu.packs"), () => _ = OpenPacksDialogAsync()));
         if (ShellIntegration.IsSupported)
-            menu.Items.Add(Item("文件关联与右键菜单…" + ShellIntegrationStatusSuffix(), () => _ = OpenIntegrationAsync()));
-        menu.Items.Add(Item("快捷键与操作帮助", () => _ = ShowShortcutsAsync(), new KeyGesture(Key.F1)));
-        menu.Items.Add(Item("关于 LookView", () => _ = ShowAboutAsync()));
+            menu.Items.Add(Item(Loc.T("menu.integration") + ShellIntegrationStatusSuffix(), () => _ = OpenIntegrationAsync()));
+        menu.Items.Add(Item(Loc.T("menu.help"), () => _ = ShowShortcutsAsync(), new KeyGesture(Key.F1)));
+        menu.Items.Add(Item(Loc.T("menu.about"), () => _ = ShowAboutAsync()));
         menu.Items.Add(new Separator());
-        menu.Items.Add(Item("退出", Close));
+        menu.Items.Add(Item(Loc.T("menu.exit"), Close));
 
         menu.ShowAt(SettingsButton);
     }
 
     private async Task ShowAboutAsync()
     {
-        await Dialogs.ShowMessageAsync(this, "关于 LookView", "LookView " + AppInfo.Version, AppInfo.BuildAboutText(_paths), 560, 520);
+        await Dialogs.ShowMessageAsync(this, Loc.T("menu.about"), "LookView " + AppInfo.Version, AppInfo.BuildAboutText(_paths), 560, 520);
     }
 
     // =====================================================================
@@ -2477,7 +2575,7 @@ public partial class MainWindow : Window
         {
             if (known.Count > 0)
             {
-                if (ignored > 0) ShowToast($"已忽略 {ignored} 个不支持的格式");
+                if (ignored > 0) ShowToast(Loc.F("toast.drop_ignored", ignored));
                 await OpenFilesAsync(known);
             }
             else if (dir is not null)
@@ -2486,13 +2584,13 @@ public partial class MainWindow : Window
             }
             else
             {
-                ShowToast(ignored > 0 ? "拖入的文件不是 LookView 支持的图片或图纸" : "没有找到可打开的文件");
+                ShowToast(ignored > 0 ? Loc.T("toast.drop_unsupported") : Loc.T("toast.drop_none"));
             }
         }
         catch (Exception ex)
         {
             Log.Warn("拖放打开失败: " + ex.Message);
-            ShowToast("拖放打开失败：" + ex.Message);
+            ShowToast(Loc.F("toast.drop_failed", ex.Message));
         }
         e.Handled = true;
     }

@@ -34,6 +34,13 @@ public sealed class AppPaths
     /// <summary>Creates a portable layout rooted at an arbitrary directory (used by tests and tooling).</summary>
     public static AppPaths CreatePortable(string baseDir) => new(Path.GetFullPath(baseDir), portable: true);
 
+    /// <summary>Creates paths for an installed directory (portable if portable.flag is present).</summary>
+    public static AppPaths CreateAt(string baseDir)
+    {
+        var full = Path.GetFullPath(baseDir).TrimEnd(Path.DirectorySeparatorChar);
+        return new AppPaths(full, File.Exists(Path.Combine(full, "portable.flag")));
+    }
+
     public string? FindExtensionHost(string pack)
     {
         var exe = pack switch

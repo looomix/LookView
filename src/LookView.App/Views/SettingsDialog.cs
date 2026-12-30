@@ -9,24 +9,75 @@ using LookView.Core;
 
 namespace LookView.App.Views;
 
-/// <summary>Grouped settings window (left navigation + right pages) replacing the old flat 20-item menu.</summary>
+/// <summary>Grouped settings window (left navigation + right pages).</summary>
 internal static class SettingsDialog
 {
     private static readonly IBrush Fg = Dialogs.Fg;
     private static readonly IBrush Muted = Dialogs.Muted;
     private static readonly IBrush PathBrush = new SolidColorBrush(Color.Parse("#9AA3B2"));
 
-    public static async Task ShowAsync(Window owner, AppPaths paths, AppSettings settings, Action apply, Action<SortMode> setSort)
+    public static async Task ShowAsync(Window owner, AppPaths paths, AppSettings settings, Action apply, Action<SortMode> setSort,
+        Func<string, Task>? changeLanguage = null)
     {
-        var box = Dialogs.CreateChromeWindow("设置", 760, 620, out var content);
+        var box = Dialogs.CreateChromeWindow(Loc.T("settings.title"), 760, 640, out var content);
 
         var pages = new List<Control>();
+        var pageNames = new List<string>();
+
+        // ---------- 语言 ----------
+        pages.Add(NewPage("settings.nav.language", "settings.language.subtitle"));
+        pageNames.Add("settings.nav.language");
+        var pLang = (StackPanel)pages[^1];
+        pLang.Children.Add(SubTitle(Loc.T("settings.language.label")));
+        var langDesc = Body(Loc.T("settings.language.desc"));
+        pLang.Children.Add(langDesc);
+        var langCombo = new ComboBox { Width = 300, HorizontalAlignment = HorizontalAlignment.Left, Foreground = Fg, FontSize = 13.5, Margin = new Thickness(0, 8, 0, 8) };
+        foreach (var opt in Loc.Languages) langCombo.Items.Add(opt.NativeName);
+        int curIdx = 0;
+        for (int i = 0; i < Loc.Languages.Count; i++)
+            if (Loc.Languages[i].Code == Loc.CurrentCode) { curIdx = i; break; }
+        langCombo.SelectedIndex = curIdx;
+        bool loadingLang = true;
+        langCombo.SelectionChanged += async (_, _) =>
+        {
+            if (loadingLang) return;
+            int idx = langCombo.SelectedIndex;
+            if (idx < 0 || idx >= Loc.Languages.Count) return;
+            string code = Loc.Languages[idx].Code;
+            if (code == Loc.CurrentCode) return;
+            settings.Language = code;
+            Loc.SetLanguage(code);
+            if (changeLanguage is not null)
+            {
+                // Apply the language before closing: the owner may reopen this dialog as soon as Close() returns.
+                await changeLanguage(code);
+                box.Close();
+            }
+            else
+            {
+                apply();
+            }
+        };
+        loadingLang = false;
+        pLang.Children.Add(langCombo);
+        pLang.Children.Add(new TextBlock
+        {
+            Text = "简体中文 · 繁體中文 · English · 한국어 · 日本語 · Русский · Deutsch · Français · Español · العربية",
+            Foreground = Muted, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6),
+        });
+        pLang.Children.Add(new TextBlock
+        {
+            Text = Loc.T("settings.language.tip"),
+            Foreground = Muted, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, LineHeight = 18,
+        });
 
         // ---------- 浏览 ----------
-        var pBrowse = NewPage("浏览", "翻页顺序、面板与确认行为（修改立即生效并保存）。");
-        pBrowse.Children.Add(SubTitle("排序方式"));
+        pageNames.Add("settings.nav.browse");
+        pages.Add(NewPage("settings.nav.browse", "settings.browse.subtitle"));
+        var pBrowse = (StackPanel)pages[^1];
+        pBrowse.Children.Add(SubTitle(Loc.T("settings.sort.title")));
         var sortRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, Margin = new Thickness(0, 0, 0, 12) };
-        foreach (var (text, mode) in new[] { ("名称（自然排序）", SortMode.Name), ("修改时间", SortMode.Modified), ("文件大小", SortMode.Size) })
+        foreach (var (text, mode) in new[] { (Loc.T("sort.name"), SortMode.Name), (Loc.T("sort.modified"), SortMode.Modified), (Loc.T("sort.size"), SortMode.Size) })
         {
             var m = mode;
             var rb = new RadioButton { Content = text, GroupName = "sort", IsChecked = settings.SortMode == m, Foreground = Fg, FontSize = 13 };
@@ -35,36 +86,36 @@ internal static class SettingsDialog
         }
         pBrowse.Children.Add(sortRow);
 
-        pBrowse.Children.Add(Check("循环翻页（到末尾后回到第一张）", settings.LoopNavigation, v => { settings.LoopNavigation = v; apply(); }));
-        pBrowse.Children.Add(Check("显示信息面板 (I)", settings.ShowInfoPanel, v => { settings.ShowInfoPanel = v; apply(); }));
-        pBrowse.Children.Add(Check("删除前确认（移到回收站前先询问）", settings.ConfirmDelete, v => { settings.ConfirmDelete = v; apply(); },
-            "关闭后按 Delete 会直接把文件移到回收站（仍可从回收站还原）。"));
-        pBrowse.Children.Add(Check("工具栏显示快捷键徽标", settings.ShowShortcutBadges, v => { settings.ShowShortcutBadges = v; apply(); },
-            "在工具栏按钮旁显示小号按键提示，例如「旋转 R」「适应 0」。"));
-        pBrowse.Children.Add(Check("窗口置顶 (P)", settings.AlwaysOnTop, v => { settings.AlwaysOnTop = v; apply(); }));
-        pages.Add(pBrowse);
+        pBrowse.Children.Add(Check(Loc.T("settings.check.loop"), settings.LoopNavigation, v => { settings.LoopNavigation = v; apply(); }));
+        pBrowse.Children.Add(Check(Loc.T("settings.check.info"), settings.ShowInfoPanel, v => { settings.ShowInfoPanel = v; apply(); }));
+        pBrowse.Children.Add(Check(Loc.T("settings.check.confirm"), settings.ConfirmDelete, v => { settings.ConfirmDelete = v; apply(); }, Loc.T("settings.confirm.hint")));
+        pBrowse.Children.Add(Check(Loc.T("settings.check.badges"), settings.ShowShortcutBadges, v => { settings.ShowShortcutBadges = v; apply(); }, Loc.T("settings.badges.hint")));
+        pBrowse.Children.Add(Check(Loc.T("settings.check.topmost"), settings.AlwaysOnTop, v => { settings.AlwaysOnTop = v; apply(); }));
 
         // ---------- 画布 ----------
-        var pCanvas = NewPage("画布", "图片周围的背景样式，透明图片建议使用棋盘格。");
-        pCanvas.Children.Add(SubTitle("画布背景"));
-        foreach (var (text, mode) in new[] { ("棋盘格（透明底）", "checker"), ("深灰", "dark"), ("纯黑", "black"), ("浅灰", "light") })
+        pageNames.Add("settings.nav.canvas");
+        pages.Add(NewPage("settings.nav.canvas", "settings.canvas.subtitle"));
+        var pCanvas = (StackPanel)pages[^1];
+        pCanvas.Children.Add(SubTitle(Loc.T("settings.bg.title")));
+        foreach (var (text, mode) in new[] { (Loc.T("menu.bg_checker"), "checker"), (Loc.T("menu.bg_dark"), "dark"), (Loc.T("menu.bg_black"), "black"), (Loc.T("menu.bg_light"), "light") })
         {
             var m = mode;
             var rb = new RadioButton { Content = text, GroupName = "bg", IsChecked = settings.BackgroundMode == m, Foreground = Fg, FontSize = 13, Margin = new Thickness(0, 0, 0, 8) };
             rb.Click += (_, _) => { settings.BackgroundMode = m; apply(); };
             pCanvas.Children.Add(rb);
         }
-        pages.Add(pCanvas);
 
         // ---------- 扩展包与数据 ----------
-        var pPacks = NewPage("扩展包与数据", "离线扩展包状态、数据位置与运行模式。");
-        pPacks.Children.Add(SubTitle("离线扩展包"));
+        pageNames.Add("settings.nav.packs");
+        pages.Add(NewPage("settings.nav.packs", "settings.packs.subtitle"));
+        var pPacks = (StackPanel)pages[^1];
+        pPacks.Children.Add(SubTitle(Loc.T("settings.packs.section")));
         var rasterStatus = Body("");
         var cadStatus = Body("");
         void RefreshPackStatus()
         {
-            rasterStatus.Text = $"专业格式（TIFF / PSD / HEIC / RAW…）：{Status(paths.IsPackInstalled(Packs.Raster))}";
-            cadStatus.Text = $"CAD 图纸（DWG / DXF）：{Status(paths.IsPackInstalled(Packs.Cad))}";
+            rasterStatus.Text = Loc.F("settings.packs.raster_status", Status(paths.IsPackInstalled(Packs.Raster)));
+            cadStatus.Text = Loc.F("settings.packs.cad_status", Status(paths.IsPackInstalled(Packs.Cad)));
         }
         RefreshPackStatus();
         pPacks.Children.Add(rasterStatus);
@@ -75,18 +126,18 @@ internal static class SettingsDialog
             RefreshPackStatus();
         }
         pPacks.Children.Add(ButtonRow(
-            ("扩展包管理…", () => _ = OpenPacksAsync()),
-            ("打开扩展包目录", () => SystemActions.OpenFolder(paths.ExtensionsDir, create: true))));
+            (Loc.T("settings.packs.manage"), () => _ = OpenPacksAsync()),
+            (Loc.T("action.open_pack_dir"), () => SystemActions.OpenFolder(paths.ExtensionsDir, create: true))));
 
-        pPacks.Children.Add(SubTitle("数据与日志"));
-        pPacks.Children.Add(KeyValue("配置目录", paths.DataDir));
-        pPacks.Children.Add(KeyValue("扩展目录", paths.ExtensionsDir));
-        pPacks.Children.Add(KeyValue("日志文件", Path.Combine(paths.LogDir, "lookview.log")));
+        pPacks.Children.Add(SubTitle(Loc.T("settings.data.title")));
+        pPacks.Children.Add(KeyValue(Loc.T("settings.data.config"), paths.DataDir));
+        pPacks.Children.Add(KeyValue(Loc.T("settings.data.ext"), paths.ExtensionsDir));
+        pPacks.Children.Add(KeyValue(Loc.T("settings.data.log"), Path.Combine(paths.LogDir, "lookview.log")));
         pPacks.Children.Add(ButtonRow(
-            ("打开配置目录", () => SystemActions.OpenFolder(paths.DataDir)),
-            ("打开日志文件", () => { if (!SystemActions.OpenPath(Path.Combine(paths.LogDir, "lookview.log"))) SystemActions.OpenFolder(paths.LogDir, create: true); })));
+            (Loc.T("settings.data.open_config"), () => SystemActions.OpenFolder(paths.DataDir)),
+            (Loc.T("settings.data.open_log"), () => { if (!SystemActions.OpenPath(Path.Combine(paths.LogDir, "lookview.log"))) SystemActions.OpenFolder(paths.LogDir, create: true); })));
 
-        pPacks.Children.Add(SubTitle("便携模式"));
+        pPacks.Children.Add(SubTitle(Loc.T("settings.portable.title")));
         string FlagPath() => Path.Combine(paths.BaseDir, "portable.flag");
         var portableStatus = Body("");
         var portableNote = new TextBlock { Foreground = Muted, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 6) };
@@ -94,8 +145,8 @@ internal static class SettingsDialog
         void RefreshPortable()
         {
             bool on = File.Exists(FlagPath());
-            portableStatus.Text = $"当前：{(on ? "便携模式" : "标准模式")}（{paths.BaseDir}）";
-            portableBtn.Content = on ? "退出便携模式" : "启用便携模式";
+            portableStatus.Text = Loc.F("settings.portable.current", on ? Loc.T("settings.portable.on") : Loc.T("settings.portable.off"), paths.BaseDir);
+            portableBtn.Content = on ? Loc.T("settings.portable.exit") : Loc.T("settings.portable.enter");
         }
         portableBtn.Click += (_, _) =>
         {
@@ -104,12 +155,11 @@ internal static class SettingsDialog
                 if (File.Exists(FlagPath())) File.Delete(FlagPath());
                 else File.WriteAllText(FlagPath(), "");
                 RefreshPortable();
-                portableNote.Text = "已切换：重启 LookView 后生效。 portable.flag 放在 LookView.exe 同目录，" +
-                                    "便携模式下设置与日志写入程序目录的 Data 文件夹，不再写入用户目录。";
+                portableNote.Text = Loc.T("settings.portable.switched");
             }
             catch (Exception ex)
             {
-                portableNote.Text = "切换便携模式失败：" + ex.Message;
+                portableNote.Text = Loc.F("settings.portable.failed", ex.Message);
             }
         };
         RefreshPortable();
@@ -118,57 +168,56 @@ internal static class SettingsDialog
         pPacks.Children.Add(portableNote);
         pPacks.Children.Add(new TextBlock
         {
-            Text = "说明：便携模式通过程序目录下的 portable.flag 空文件开启；如果程序安装在只读目录（如 Program Files），请改用标准模式。",
+            Text = Loc.T("settings.portable.note"),
             Foreground = Muted, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0),
         });
-        pages.Add(pPacks);
 
         // ---------- 系统集成 ----------
-        var pSystem = NewPage("系统集成", "文件关联与资源管理器右键菜单（仅 Windows，只写当前用户注册表）。");
+        pageNames.Add("settings.nav.system");
+        pages.Add(NewPage("settings.nav.system", "settings.system.subtitle"));
+        var pSystem = (StackPanel)pages[^1];
         var integStatus = Body("");
         void RefreshIntegration()
         {
-            if (!ShellIntegration.IsSupported) { integStatus.Text = "当前系统不支持（仅 Windows 可用）。"; return; }
+            if (!ShellIntegration.IsSupported) { integStatus.Text = Loc.T("settings.system.unavailable"); return; }
             var svc = new ShellIntegration();
             var parts = new List<string>();
-            if (svc.IsGroupRegistered(Packs.Core)) parts.Add("图片格式");
-            if (svc.IsGroupRegistered(Packs.Raster)) parts.Add("专业格式");
-            if (svc.IsGroupRegistered(Packs.Cad)) parts.Add("CAD 图纸");
-            if (svc.IsContextMenuRegistered) parts.Add("右键菜单");
-            integStatus.Text = parts.Count == 0 ? "当前状态：未登记" : "当前状态：已登记 — " + string.Join("、", parts);
+            if (svc.IsGroupRegistered(Packs.Core)) parts.Add(Loc.T("settings.system.item_images"));
+            if (svc.IsGroupRegistered(Packs.Raster)) parts.Add(Loc.T("settings.system.item_raster"));
+            if (svc.IsGroupRegistered(Packs.Cad)) parts.Add(Loc.T("settings.system.item_cad"));
+            if (svc.IsContextMenuRegistered) parts.Add(Loc.T("settings.system.item_menu"));
+            integStatus.Text = parts.Count == 0 ? Loc.T("settings.system.status_none") : Loc.F("settings.system.status_registered", string.Join(", ", parts));
         }
         RefreshIntegration();
         pSystem.Children.Add(integStatus);
-        var integBtn = new Button { Content = "文件关联与右键菜单…", Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 10) };
+        var integBtn = new Button { Content = Loc.T("settings.system.button"), Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 10) };
         integBtn.IsVisible = ShellIntegration.IsSupported;
         integBtn.Click += async (_, _) => { await IntegrationDialog.ShowAsync(box, paths); RefreshIntegration(); };
         pSystem.Children.Add(integBtn);
         pSystem.Children.Add(new TextBlock
         {
             Foreground = Muted, FontSize = 12, LineHeight = 19, TextWrapping = TextWrapping.Wrap,
-            Text = "Windows 10/11 不允许程序静默抢占默认打开方式：登记后 LookView 会出现在「打开方式」候选里，并添加右键菜单「用 LookView 打开」。" +
-                   "如需设为默认，请在「打开方式 → 始终使用」或系统「默认应用」里选择一次。所有改动都可以在对话框里「全部移除」恢复原状。",
+            Text = Loc.T("settings.system.note"),
         });
-        pages.Add(pSystem);
 
         // ---------- 关于 ----------
-        var pAbout = NewPage("关于", "查看版本、快捷键帮助与项目信息。");
-        pAbout.Children.Add(Body($"LookView · {AppInfo.DisplayName}   版本 {AppInfo.Version}"));
-        pAbout.Children.Add(Body(AppInfo.Tagline));
+        pageNames.Add("settings.nav.about");
+        pages.Add(NewPage("settings.nav.about", "settings.about.subtitle"));
+        var pAbout = (StackPanel)pages[^1];
+        pAbout.Children.Add(Body(Loc.F("settings.about.version", AppInfo.DisplayName, AppInfo.Version)));
+        pAbout.Children.Add(Body(Loc.T("empty.tagline")));
         pAbout.Children.Add(new TextBlock
         {
             Foreground = Muted, FontSize = 12, LineHeight = 19, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 8),
-            Text = "完全免费、开源（GPL-3.0）、无广告、无会员、无账号、不联网上传。\n" +
-                   "内核只内置日常格式（JPG / PNG / GIF / WebP / BMP / ICO / SVG），专业格式与 CAD 图纸由可选离线扩展包提供。",
+            Text = Loc.T("settings.about.tagline2"),
         });
-        pAbout.Children.Add(KeyValue("运行模式", paths.IsPortable ? "便携模式" : "标准模式"));
-        pAbout.Children.Add(KeyValue("数据目录", paths.DataDir));
-        pAbout.Children.Add(KeyValue("项目主页", AppInfo.ProjectUrl));
-        pAbout.Children.Add(KeyValue("联系邮箱", AppInfo.ContactEmail));
+        pAbout.Children.Add(KeyValue(Loc.T("settings.about.mode"), paths.IsPortable ? Loc.T("settings.portable.on") : Loc.T("settings.portable.off")));
+        pAbout.Children.Add(KeyValue(Loc.T("settings.about.data_dir"), paths.DataDir));
+        pAbout.Children.Add(KeyValue(Loc.T("settings.about.project"), AppInfo.ProjectUrl));
+        pAbout.Children.Add(KeyValue(Loc.T("settings.about.email"), AppInfo.ContactEmail));
         pAbout.Children.Add(ButtonRow(
-            ("快捷键与操作帮助 (F1)…", async () => await ShortcutsDialog.ShowAsync(box)),
-            ("关于 LookView…", async () => await Dialogs.ShowMessageAsync(box, "关于 LookView", "LookView " + AppInfo.Version, AppInfo.BuildAboutText(paths), 560, 520))));
-        pages.Add(pAbout);
+            (Loc.T("settings.about.help_btn"), async () => await ShortcutsDialog.ShowAsync(box)),
+            (Loc.T("settings.about.about_btn"), async () => await Dialogs.ShowMessageAsync(box, Loc.T("about.title"), "LookView " + AppInfo.Version, AppInfo.BuildAboutText(paths), 560, 520))));
 
         // ---------- 左侧导航 + 右侧页面 ----------
         var nav = new ListBox
@@ -179,10 +228,10 @@ internal static class SettingsDialog
             FontSize = 13.5,
             Padding = new Thickness(8, 12, 8, 8),
         };
-        for (int i = 0; i < pages.Count; i++) nav.Items.Add(pName(i));
+        for (int i = 0; i < pages.Count; i++) nav.Items.Add(Loc.T(pageNames[i]));
         var host = new ContentControl { Margin = new Thickness(22, 16, 22, 8) };
         var hostScroll = new ScrollViewer { Content = host, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        var pageGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("150,*") };
+        var pageGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("160,*") };
         var navBorder = new Border { Background = new SolidColorBrush(Color.Parse("#12151A")), BorderBrush = new SolidColorBrush(Color.Parse("#22262E")), BorderThickness = new Thickness(0, 0, 1, 0), Child = nav };
         pageGrid.Children.Add(navBorder);
         Grid.SetColumn(hostScroll, 1);
@@ -195,7 +244,7 @@ internal static class SettingsDialog
         };
         nav.SelectedIndex = 0;
 
-        var doneBtn = new Button { Content = "完成", Classes = { "primary" }, IsDefault = true, IsCancel = true };
+        var doneBtn = new Button { Content = Loc.T("common.done"), Classes = { "primary" }, IsDefault = true, IsCancel = true };
         doneBtn.Click += (_, _) => box.Close();
         var footer = new Border
         {
@@ -220,17 +269,15 @@ internal static class SettingsDialog
             if (e.Key == Key.Escape) { box.Close(); e.Handled = true; }
         };
         await box.ShowDialog(owner);
-
-        string pName(int i) => i switch { 0 => "浏览", 1 => "画布", 2 => "扩展包与数据", 3 => "系统集成", _ => "关于" };
     }
 
-    private static string Status(bool installed) => installed ? "已安装 ✓" : "未安装";
+    private static string Status(bool installed) => installed ? Loc.T("common.installed") : Loc.T("common.not_installed");
 
-    private static StackPanel NewPage(string title, string subtitle)
+    private static StackPanel NewPage(string titleKey, string subtitleKey)
     {
         var panel = new StackPanel();
-        panel.Children.Add(new TextBlock { Text = title, Foreground = Fg, FontSize = 18, FontWeight = FontWeight.SemiBold });
-        panel.Children.Add(new TextBlock { Text = subtitle, Foreground = Muted, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 14) });
+        panel.Children.Add(new TextBlock { Text = Loc.T(titleKey), Foreground = Fg, FontSize = 18, FontWeight = FontWeight.SemiBold });
+        panel.Children.Add(new TextBlock { Text = Loc.T(subtitleKey), Foreground = Muted, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 14) });
         return panel;
     }
 
@@ -248,7 +295,7 @@ internal static class SettingsDialog
 
     private static Control KeyValue(string label, string value)
     {
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("72,*"), Margin = new Thickness(0, 2) };
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("88,*"), Margin = new Thickness(0, 2) };
         grid.Children.Add(new TextBlock { Text = label, Foreground = Muted, FontSize = 12, Margin = new Thickness(0, 1, 0, 0) });
         var v = new SelectableTextBlock { Text = value, Foreground = PathBrush, FontSize = 11.5, FontFamily = new FontFamily("Consolas, Microsoft YaHei UI, Segoe UI"), TextWrapping = TextWrapping.Wrap };
         Grid.SetColumn(v, 1);

@@ -22,13 +22,13 @@ internal static class IntegrationDialog
     {
         var svc = new ShellIntegration();
 
-        var box = Dialogs.CreateChromeWindow("文件关联与右键菜单", 640, 600, out var content);
+        var box = Dialogs.CreateChromeWindow(Loc.T("int.title"), 640, 600, out var content);
 
         var panel = new StackPanel { Margin = new Thickness(26, 18, 26, 18) };
-        panel.Children.Add(new TextBlock { Text = "文件关联与右键菜单", Foreground = Fg, FontSize = 17, FontWeight = FontWeight.SemiBold });
+        panel.Children.Add(new TextBlock { Text = Loc.T("int.title"), Foreground = Fg, FontSize = 17, FontWeight = FontWeight.SemiBold });
         panel.Children.Add(new TextBlock
         {
-            Text = "只写入当前用户（HKCU），不需要管理员权限、不改动系统全局设置，可随时一键移除。",
+            Text = Loc.T("int.sub"),
             Foreground = Muted, FontSize = 12, Margin = new Thickness(0, 6, 0, 14), TextWrapping = TextWrapping.Wrap,
         });
 
@@ -52,24 +52,23 @@ internal static class IntegrationDialog
         }
 
         string coreExts = string.Join(" / ", ShellIntegrationSpec.ExtensionsFor(Packs.Core).Select(e => e.TrimStart('.').ToUpperInvariant()));
-        var cbImages = Make($"图片格式（内置）：{coreExts}", svc.IsGroupRegistered(Packs.Core), true);
+        var cbImages = Make(Loc.F("int.cb_images", coreExts), svc.IsGroupRegistered(Packs.Core), true);
         var cbRaster = Make(
-            rasterInstalled ? "专业格式（扩展包）：TIFF / PSD / HEIC / AVIF / JXL / EXR / RAW 等" : "专业格式（扩展包）：未安装扩展包，安装后可勾选",
+            rasterInstalled ? Loc.T("int.cb_raster_on") : Loc.T("int.cb_raster_off"),
             svc.IsGroupRegistered(Packs.Raster), rasterInstalled,
-            rasterInstalled ? null : "扩展包未安装：请先把 extensions\\Raster 放到程序目录（或解压扩展包 zip）。");
+            rasterInstalled ? null : Loc.F("int.pack_missing_tip", "Raster"));
         var cbCad = Make(
-            cadInstalled ? "CAD 图纸（DWG / DXF）" : "CAD 图纸（DWG / DXF）：未安装扩展包，安装后可勾选",
+            cadInstalled ? Loc.T("int.cb_cad_on") : Loc.T("int.cb_cad_off"),
             svc.IsGroupRegistered(Packs.Cad), cadInstalled,
-            cadInstalled ? null : "扩展包未安装：请先把 extensions\\Cad 放到程序目录（或解压扩展包 zip）。");
-        var cbMenu = Make("右键菜单：在资源管理器里对文件右键 →「用 LookView 打开」", svc.IsContextMenuRegistered, true);
+            cadInstalled ? null : Loc.F("int.pack_missing_tip", "Cad"));
+        var cbMenu = Make(Loc.T("int.cb_menu"), svc.IsContextMenuRegistered, true);
 
         foreach (var cb in new[] { cbImages, cbRaster, cbCad, cbMenu }) panel.Children.Add(cb);
 
         var guide = new TextBlock
         {
             Foreground = Muted, FontSize = 11.5, LineHeight = 19, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap,
-            Text = "说明：Windows 10/11 不允许程序静默抢占默认打开方式。登记后 LookView 会出现在「打开方式」列表里；" +
-                   "若想设为默认，请右键任意图片 → 打开方式 → 选择其他应用 → LookView → 始终使用，或点下方「打开「默认应用」设置」在系统设置里指定。",
+            Text = Loc.T("int.guide"),
         };
         panel.Children.Add(guide);
 
@@ -78,13 +77,13 @@ internal static class IntegrationDialog
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0), Spacing = 8 };
 
-        var defaultBtn = new Button { Content = "打开「默认应用」设置", Classes = { "secondary" }, Padding = new Thickness(12, 7), FontSize = 12.5 };
-        ToolTip.SetTip(defaultBtn, "打开 Windows 设置 → 应用 → 默认应用中的 LookView 页面，可为图片 / DWG / DXF 选择 LookView 作为默认程序");
+        var defaultBtn = new Button { Content = Loc.T("int.default_btn"), Classes = { "secondary" }, Padding = new Thickness(12, 7), FontSize = 12.5 };
+        ToolTip.SetTip(defaultBtn, Loc.T("int.default_tip"));
         defaultBtn.Click += (_, _) => SystemActions.OpenDefaultAppsSettings();
 
-        var removeBtn = new Button { Content = "全部移除", Classes = { "secondary" } };
-        var closeBtn = new Button { Content = "关闭", Classes = { "secondary" }, IsCancel = true };
-        var applyBtn = new Button { Content = "应用", Classes = { "primary" }, IsDefault = true };
+        var removeBtn = new Button { Content = Loc.T("common.remove_all"), Classes = { "secondary" } };
+        var closeBtn = new Button { Content = Loc.T("common.close"), Classes = { "secondary" }, IsCancel = true };
+        var applyBtn = new Button { Content = Loc.T("common.apply"), Classes = { "primary" }, IsDefault = true };
         buttons.Children.Add(defaultBtn);
         buttons.Children.Add(removeBtn);
         buttons.Children.Add(closeBtn);
@@ -97,11 +96,11 @@ internal static class IntegrationDialog
         string Summary(bool images, bool raster, bool cad, bool menu)
         {
             var parts = new List<string>();
-            if (images) parts.Add("图片格式");
-            if (raster) parts.Add("专业格式");
-            if (cad) parts.Add("CAD 图纸");
-            if (menu) parts.Add("右键菜单");
-            return parts.Count == 0 ? "（未勾选任何项目）" : string.Join("、", parts);
+            if (images) parts.Add(Loc.T("settings.system.item_images"));
+            if (raster) parts.Add(Loc.T("settings.system.item_raster"));
+            if (cad) parts.Add(Loc.T("settings.system.item_cad"));
+            if (menu) parts.Add(Loc.T("settings.system.item_menu"));
+            return parts.Count == 0 ? Loc.T("int.summary_empty") : string.Join(", ", parts);
         }
 
         void RefreshChecks()
@@ -125,21 +124,21 @@ internal static class IntegrationDialog
                 status.Foreground = Ok;
                 if (svc.IsAnyRegistered)
                 {
-                    status.Text = $"已应用 ✔  {Summary(images, raster, cad, menu)}\n下一步：右键任意图片 → 打开方式 → 选择其他应用 → LookView → 始终使用（或点左侧「打开「默认应用」设置」）。";
+                    status.Text = Loc.F("int.applied", Summary(images, raster, cad, menu));
                     if (!rasterInstalled || !cadInstalled)
                     {
-                        status.Text += "\n提示：未安装的扩展包暂不能登记，把扩展包解压到程序目录后重新打开本窗口即可勾选。";
+                        status.Text += "\n" + Loc.T("int.applied_pack_note");
                     }
                 }
                 else
                 {
-                    status.Text = "已取消全部登记：LookView 不再是文件关联，也没有右键菜单。";
+                    status.Text = Loc.T("int.cleared");
                 }
             }
             catch (Exception ex)
             {
                 status.Foreground = Err;
-                status.Text = "操作失败：" + ex.Message;
+                status.Text = Loc.F("int.failed", ex.Message);
             }
         };
 
@@ -150,12 +149,12 @@ internal static class IntegrationDialog
                 svc.UnregisterAll();
                 RefreshChecks();
                 status.Foreground = Ok;
-                status.Text = "已全部移除 ✔  文件关联、右键菜单与备份记录均已清理。";
+                status.Text = Loc.T("int.removed");
             }
             catch (Exception ex)
             {
                 status.Foreground = Err;
-                status.Text = "移除失败：" + ex.Message;
+                status.Text = Loc.F("int.remove_failed", ex.Message);
             }
         };
 

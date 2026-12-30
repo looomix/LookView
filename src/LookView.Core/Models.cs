@@ -18,15 +18,15 @@ public static class Packs
 
     public static string DisplayName(string pack) => pack switch
     {
-        Raster => "专业格式扩展包",
-        Cad => "CAD 图纸扩展包",
-        _ => "内置解码",
+        Raster => Loc.T("packs.raster_name"),
+        Cad => Loc.T("packs.cad_name"),
+        _ => Loc.T("packs.core_name"),
     };
 
     public static string Description(string pack) => pack switch
     {
-        Raster => "TIFF / PSD / HEIC / AVIF / JXL / EXR / RAW 等",
-        Cad => "DWG / DXF 图纸",
+        Raster => "TIFF / PSD / HEIC / AVIF / JXL / EXR / RAW",
+        Cad => "DWG / DXF",
         _ => "JPEG / PNG / GIF / WebP / BMP / ICO / SVG",
     };
 }
@@ -85,6 +85,23 @@ public static class FormatRegistry
     }
 
     public static bool IsKnown(string path) => Find(path) is not null;
+
+    /// <summary>Localized display name for a format spec (e.g. "JPEG 图片" / "JPEG image").</summary>
+    public static string LocalizedDisplayName(FormatSpec? spec)
+    {
+        if (spec is null) return Loc.T("fmt.unknown");
+        string raw = spec.DisplayName;
+        if (raw == "Photoshop 文档") return Loc.T("fmt.psd");
+        if (raw == "DDS 贴图") return Loc.T("fmt.dds");
+        if (raw == "相机 RAW") return Loc.T("fmt.raw");
+        if (raw.StartsWith("AutoCAD 图纸", StringComparison.Ordinal)) return Loc.T("fmt.dwg");
+        if (raw.StartsWith("AutoCAD 交换格式", StringComparison.Ordinal)) return Loc.T("fmt.dxf");
+        if (raw.EndsWith(" 图片", StringComparison.Ordinal)) return Loc.F("fmt.image", raw[..^3]);
+        if (raw.EndsWith(" 图标", StringComparison.Ordinal)) return Loc.F("fmt.icon", raw[..^3]);
+        if (raw.EndsWith(" 矢量图", StringComparison.Ordinal)) return Loc.F("fmt.vector", raw[..^4]);
+        if (raw.EndsWith(" 图纸", StringComparison.Ordinal)) return Loc.F("fmt.drawing", raw[..^3]);
+        return raw;
+    }
 
     public static IReadOnlyCollection<string> AllExtensions => Map.Keys;
 

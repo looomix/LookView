@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
@@ -22,8 +23,18 @@ public partial class MainWindow : Window
 {
     private enum Phase { Ready, Installing, Done, Error, Uninstalling, UninstallDone }
 
-    private static readonly IReadOnlyList<string> InstallSteps = new[] { "准备", "复制文件", "写入集成", "完成" };
-    private static readonly IReadOnlyList<string> UninstallSteps = new[] { "准备", "移除文件", "清理登记", "完成" };
+    private const string PrefRegSubKey = @"Software\LookView";
+    private const string PrefLangValue = "InstallerLanguage";
+
+    private static IReadOnlyList<string> InstallSteps => new[]
+    {
+        Loc.T("setup.stage.prepare_install"), Loc.T("setup.stage.copy"), Loc.T("setup.stage.integration"), Loc.T("setup.stage.complete"),
+    };
+
+    private static IReadOnlyList<string> UninstallSteps => new[]
+    {
+        Loc.T("setup.stage.prepare_uninstall"), Loc.T("setup.stage.remove"), Loc.T("setup.stage.cleanup"), Loc.T("setup.stage.complete"),
+    };
 
     private static readonly IBrush MutedBrush = new SolidColorBrush(Color.Parse("#7D8CA6"));
     private static readonly IBrush ErrorBrush = new SolidColorBrush(Color.Parse("#FDA4AF"));
@@ -42,6 +53,7 @@ public partial class MainWindow : Window
     private PayloadStats? _stats;
     private bool _cancelRequested;
     private bool _associateImages;
+    private bool _suppressLanguageChange;
 
     public MainWindow() : this(false)
     {
@@ -51,14 +63,17 @@ public partial class MainWindow : Window
     {
         _uninstallMode = uninstallMode;
         InitializeComponent();
-        Title = _uninstallMode ? "LookView 卸载程序" : "LookView 安装程序";
 
         try
         {
             using (var ico = AssetLoader.Open(new Uri("avares://LookView-Setup/Assets/app.ico")))
                 Icon = new WindowIcon(ico);
             using (var png = AssetLoader.Open(new Uri("avares://LookView-Setup/Assets/app.png")))
-                LogoImage.Source = new Bitmap(png);
+            {
+                var bitmap = new Bitmap(png);
+                LogoImage.Source = bitmap;
+                LangLogoImage.Source = bitmap;
+            }
         }
         catch
         {
@@ -66,6 +81,27 @@ public partial class MainWindow : Window
         }
 
         VersionChip.Text = $"v{InstallerEngine.AppVersion} · Windows x64";
+
+        // 语言：优先使用上次安装器选择的语言，否则跟随系统语言。
+        string initialLang = LoadInstallerLanguage() ?? Loc.DetectFromSystem();
+        Loc.SetLanguage(initialLang);
+
+        _suppressLanguageChange = true;
+        foreach (var opt in Loc.Languages)
+            LanguageCombo.Items.Add(opt.NativeName);
+        int selected = 0;
+        for (int i = 0; i < Loc.Languages.Count; i++)
+            if (Loc.Languages[i].Code == Loc.CurrentCode) { selected = i; break; }
+        LanguageCombo.SelectedIndex = selected;
+        _suppressLanguageChange = false;
+        LanguageCombo.SelectionChanged += (_, _) =>
+        {
+            if (_suppressLanguageChange) return;
+            int idx = LanguageCombo.SelectedIndex;
+            if (idx < 0 || idx >= Loc.Languages.Count) return;
+            Loc.SetLanguage(Loc.Languages[idx].Code);
+            ApplyLanguage();
+        };
 
         _smoothing = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
         _smoothing.Tick += (_, _) => OnSmoothTick();
@@ -82,28 +118,135 @@ public partial class MainWindow : Window
         };
 
         if (_uninstallMode)
+        {
+            LanguageOverlay.IsVisible = false;
             InitUninstallMode();
+        }
         else
-            InitInstallMode();
+        {
+            // 先选择语言，再进入安装界面。
+            LanguageOverlay.IsVisible = true;
+            MainContent.IsHitTestVisible = false;
+            _installDir = InstallerEngine.DefaultInstallDir;
+            DestText.Text = _installDir;
+            ApplyLanguage();
+            _ = LoadStatsAsync();
+        }
+    }
+
+    private static string? LoadInstallerLanguage()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(PrefRegSubKey);
+            if (key?.GetValue(PrefLangValue) is string code && !string.IsNullOrWhiteSpace(code))
+                return Loc.Normalize(code);
+        }
+        catch
+        {
+            // 忽略
+        }
+        return null;
+    }
+
+    private static void SaveInstallerLanguage(string code)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(PrefRegSubKey);
+            key?.SetValue(PrefLangValue, Loc.Normalize(code));
+        }
+        catch
+        {
+            // 忽略
+        }
+    }
+
+    private void LanguageContinue_Click(object? sender, RoutedEventArgs e)
+    {
+        int idx = LanguageCombo.SelectedIndex;
+        if (idx >= 0 && idx < Loc.Languages.Count)
+            Loc.SetLanguage(Loc.Languages[idx].Code);
+        SaveInstallerLanguage(Loc.CurrentCode);
+        LanguageOverlay.IsVisible = false;
+        MainContent.IsHitTestVisible = true;
+        InitInstallMode();
+    }
+
+    private void ApplyLanguage()
+    {
+        Title = Loc.T(_uninstallMode ? "setup.window.title.uninstall" : "setup.window.title.install");
+        ToolTip.SetTip(MinButton, Loc.T("tip.min"));
+        ToolTip.SetTip(CloseButton, Loc.T("tip.close"));
+
+        LangHeadline.Text = Loc.T("setup.lang.headline");
+        LangSubtitle.Text = Loc.T("setup.lang.subtitle");
+        LangLabel.Text = Loc.T("setup.lang.label");
+        LanguageContinueButton.Content = Loc.T("setup.lang.continue");
+        LangFootnote.Text = $"LookView · {InstallerEngine.AppVersion} · Windows x64";
+
+        if (_uninstallMode)
+        {
+            HeadlineText.Text = Loc.T("setup.headline.uninstall");
+            SubText.Text = Loc.T("setup.sub.uninstall");
+            DestinationLabel.Text = Loc.T("setup.dest.uninstall");
+            DesktopShortcutBox.Content = Loc.T("setup.opt.desktop");
+            AssociateImagesBox.Content = Loc.T("setup.opt.associate");
+            LaunchAfterBox.Content = Loc.T("setup.opt.launch");
+            RemoveDataBox.Content = Loc.T("setup.opt.remove_data");
+            FootNote.Text = Loc.T("setup.foot.uninstall");
+            ProgressLine.Labels = UninstallSteps;
+            if (_phase == Phase.Ready)
+            {
+                StageText.Text = Loc.T("setup.status.preparing_uninstall");
+                bool exists = SafeFileExists(Path.Combine(_uninstallDir, "LookView.exe"));
+                DestHint.Text = exists ? Loc.T("setup.hint.uninstall_exists") : Loc.T("setup.hint.uninstall_missing");
+            }
+        }
+        else
+        {
+            HeadlineText.Text = Loc.T("setup.headline.install");
+            SubText.Text = Loc.T("setup.sub.install");
+            DestinationLabel.Text = Loc.T("setup.dest.install");
+            ChangeDirButton.Content = Loc.T("setup.change_dir");
+            ToolTip.SetTip(ChangeDirButton, Loc.T("setup.change_dir.tip"));
+            DesktopShortcutBox.Content = Loc.T("setup.opt.desktop");
+            AssociateImagesBox.Content = Loc.T("setup.opt.associate");
+            LaunchAfterBox.Content = Loc.T("setup.opt.launch");
+            RemoveDataBox.Content = Loc.T("setup.opt.remove_data");
+            OpenDefaultAppsButton.Content = Loc.T("setup.btn.set_default");
+            OpenFolderButton.Content = Loc.T("setup.btn.open_dir");
+            FootNote.Text = Loc.T("setup.foot.install");
+            ProgressLine.Labels = InstallSteps;
+            if (_phase == Phase.Ready)
+            {
+                StageText.Text = Loc.T("setup.status.preparing_install");
+                SecondaryButton.Content = Loc.T("common.cancel");
+                PrimaryButton.Content = Loc.T("setup.btn.install");
+                if (!LanguageOverlay.IsVisible)
+                    UpdateDestHint();
+            }
+        }
     }
 
     private void InitInstallMode()
     {
+        _phase = Phase.Ready;
         _installDir = InstallerEngine.DefaultInstallDir;
         DestText.Text = _installDir;
         ProgressLine.Labels = InstallSteps;
-        StageText.Text = "准备安装";
-        DestHint.Text = "正在读取安装包信息…";
+        StageText.Text = Loc.T("setup.status.preparing_install");
+        DestHint.Text = Loc.T("setup.status.reading");
         ApplyReadyUi();
+        ApplyLanguage();
+        UpdateDestHint();
         _ = LoadStatsAsync();
     }
 
     private void InitUninstallMode()
     {
         _uninstallDir = ResolveUninstallDir();
-        HeadlineText.Text = "卸载 LookView";
-        SubText.Text = "将移除 LookView 的程序文件、快捷方式、文件关联与卸载登记，默认保留你的设置与浏览记录。";
-        DestinationLabel.Text = "卸载位置";
+        DestinationLabel.Text = Loc.T("setup.dest.uninstall");
         DestText.Text = _uninstallDir;
         ChangeDirButton.IsVisible = false;
         DesktopShortcutBox.IsVisible = false;
@@ -111,14 +254,13 @@ public partial class MainWindow : Window
         LaunchAfterBox.IsVisible = false;
         RemoveDataBox.IsVisible = true;
         ProgressLine.Labels = UninstallSteps;
-        StageText.Text = "准备卸载";
-        FootNote.Text = "仅移除当前用户的安装 · 无需管理员权限 · 完全离线";
+        StageText.Text = Loc.T("setup.status.preparing_uninstall");
+        FootNote.Text = Loc.T("setup.foot.uninstall");
 
         bool exists = SafeFileExists(Path.Combine(_uninstallDir, "LookView.exe"));
-        DestHint.Text = exists
-            ? "程序目录、快捷方式、文件关联与卸载登记将被移除"
-            : "未找到已安装的 LookView，可能已被移除。";
+        DestHint.Text = exists ? Loc.T("setup.hint.uninstall_exists") : Loc.T("setup.hint.uninstall_missing");
         ApplyReadyUi();
+        ApplyLanguage();
     }
 
     private static string ResolveUninstallDir()
@@ -179,11 +321,11 @@ public partial class MainWindow : Window
 
         bool existing = SafeFileExists(Path.Combine(_installDir, "LookView.exe"));
         string space = _stats is { InstalledBytes: > 0 } s
-            ? $"约 {Math.Max(1, s.InstalledBytes / 1048576.0):0} MB"
-            : "约 250 MB";
+            ? $"≈ {Math.Max(1, s.InstalledBytes / 1048576.0):0} MB"
+            : "≈ 250 MB";
         DestHint.Text = existing
-            ? $"检测到已有 LookView，将覆盖升级到 v{InstallerEngine.AppVersion} · 需要{space} 空间"
-            : $"需要{space} 空间 · 无需管理员权限 · 完全离线安装";
+            ? Loc.F("setup.hint.existing", InstallerEngine.AppVersion, space)
+            : Loc.F("setup.hint.new", space);
     }
 
     // ── 动画与进度 ──
@@ -301,7 +443,7 @@ public partial class MainWindow : Window
         try { _cts?.Cancel(); } catch (ObjectDisposedException) { /* 已结束 */ }
         SecondaryButton.IsEnabled = false;
         DetailText.Foreground = MutedBrush;
-        DetailText.Text = "正在取消…";
+        DetailText.Text = Loc.T("setup.cancelling");
     }
 
     private void Close_Click(object? sender, RoutedEventArgs e) => Close();
@@ -335,7 +477,7 @@ public partial class MainWindow : Window
 
             var options = new FolderPickerOpenOptions
             {
-                Title = "选择安装位置（自动创建 LookView 文件夹）",
+                Title = Loc.T("setup.picker.title"),
                 AllowMultiple = false,
                 SuggestedStartLocation = start
             };
@@ -368,26 +510,30 @@ public partial class MainWindow : Window
             }
             else
             {
-                ShowErrorOnDetail("安装目录不存在。");
+                ShowErrorOnDetail(Loc.T("setup.err.open_dir_missing"));
             }
         }
         catch (Exception ex)
         {
-            ShowErrorOnDetail("无法打开安装目录：" + ex.Message);
+            ShowErrorOnDetail(Loc.F("setup.err.open_dir", ex.Message));
         }
     }
 
     private void OpenDefaultApps_Click(object? sender, RoutedEventArgs e)
     {
         if (!ShellIntegration.OpenDefaultAppsForLookView())
-            ShowErrorOnDetail("无法打开 Windows 默认应用设置，请在「设置 → 应用 → 默认应用」中手动选择 LookView。");
+            ShowErrorOnDetail(Loc.T("setup.err.default_apps"));
     }
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
         {
-            if (_phase is Phase.Installing or Phase.Uninstalling)
+            if (LanguageOverlay.IsVisible)
+            {
+                Close();
+            }
+            else if (_phase is Phase.Installing or Phase.Uninstalling)
                 RequestCancel();
             else
                 Close();
@@ -401,7 +547,7 @@ public partial class MainWindow : Window
         {
             e.Cancel = true;
             DetailText.Foreground = MutedBrush;
-            DetailText.Text = "正在处理，请等待完成或先点击「取消」。";
+            DetailText.Text = Loc.T("setup.wait_processing");
             return;
         }
 
@@ -415,6 +561,23 @@ public partial class MainWindow : Window
 
     // ── 安装流程 ──
 
+    private void PersistAppLanguage()
+    {
+        try
+        {
+            var paths = AppPaths.CreateAt(_installDir);
+            paths.EnsureDataDirectories();
+            var store = new SettingsStore(paths);
+            var settings = store.Load();
+            settings.Language = Loc.CurrentCode;
+            store.Save(settings);
+        }
+        catch
+        {
+            // 语言写入失败不影响安装结果
+        }
+    }
+
     private async Task RunInstallAsync()
     {
         _phase = Phase.Installing;
@@ -425,10 +588,10 @@ public partial class MainWindow : Window
         ProgressLine.Progress = 0;
         ProgressLine.StepIndex = 0;
         ProgressLine.State = AuroraState.Working;
-        StageText.Text = "准备安装";
+        StageText.Text = Loc.T("setup.status.preparing_install");
         BytesText.Text = string.Empty;
         DetailText.Foreground = MutedBrush;
-        DetailText.Text = "正在准备…";
+        DetailText.Text = Loc.T("setup.preparing");
         ToolTip.SetTip(DetailText, null);
         _cts = new CancellationTokenSource();
         ApplyBusyUi();
@@ -441,17 +604,18 @@ public partial class MainWindow : Window
             bool launchAfter = LaunchAfterBox.IsChecked == true;
             _associateImages = associateImages;
             await Task.Run(() => _engine.InstallAsync(_installDir, desktopShortcut, associateImages, progress, _cts.Token));
+            PersistAppLanguage();
 
             _phase = Phase.Done;
             _target = 1;
             ProgressLine.StepIndex = 3;
             ProgressLine.State = AuroraState.Success;
-            StageText.Text = "全部完成";
+            StageText.Text = Loc.T("setup.done.all");
             DetailText.Text = string.Empty;
             var s = _stats;
             BytesText.Text = s is { FileCount: > 0 }
-                ? $"{s.FileCount} 个文件 · {s.InstalledBytes / 1048576.0:0.0} MB 已就绪"
-                : "已就绪";
+                ? Loc.F("setup.files.ready", s.FileCount, (s.InstalledBytes / 1048576.0).ToString("0.0"))
+                : Loc.T("setup.files.ready_short");
 
             for (int i = 0; i < 30 && _displayed < 0.999; i++)
                 await Task.Delay(20);
@@ -474,22 +638,22 @@ public partial class MainWindow : Window
             ResetProgress();
             _phase = Phase.Ready;
             ApplyReadyUi();
-            StageText.Text = "准备安装";
+            StageText.Text = Loc.T("setup.status.preparing_install");
             BytesText.Text = string.Empty;
             DetailText.Foreground = MutedBrush;
-            DetailText.Text = "已取消安装，没有留下半成品文件。";
+            DetailText.Text = Loc.T("setup.cancel.install");
         }
         catch (Exception ex)
         {
             _phase = Phase.Error;
             ProgressLine.State = AuroraState.Error;
-            StageText.Text = "安装失败";
+            StageText.Text = Loc.T("setup.fail.install");
             BytesText.Text = string.Empty;
             DetailText.Foreground = ErrorBrush;
             DetailText.Text = ex.Message;
             ToolTip.SetTip(DetailText, ex.Message);
             UpdateDestHint();
-            ApplyErrorUi("重试安装");
+            ApplyErrorUi(Loc.T("setup.btn.retry_install"));
         }
         finally
         {
@@ -506,20 +670,21 @@ public partial class MainWindow : Window
             string exe = Path.Combine(_installDir, "LookView.exe");
             if (!File.Exists(exe))
             {
-                ShowErrorOnDetail("未找到 LookView.exe，请重新安装。");
+                ShowErrorOnDetail(Loc.T("setup.err.launch_missing"));
                 return false;
             }
             Process.Start(new ProcessStartInfo
             {
                 FileName = exe,
                 WorkingDirectory = _installDir,
+                Arguments = $"--lang={Loc.CurrentCode}",
                 UseShellExecute = true
             });
             return true;
         }
         catch (Exception ex)
         {
-            ShowErrorOnDetail("启动 LookView 失败：" + ex.Message);
+            ShowErrorOnDetail(Loc.F("setup.err.launch", ex.Message));
             return false;
         }
     }
@@ -537,10 +702,10 @@ public partial class MainWindow : Window
         ProgressLine.StepIndex = 0;
         ProgressLine.State = AuroraState.Working;
         ProgressLine.Labels = UninstallSteps;
-        StageText.Text = "准备卸载";
+        StageText.Text = Loc.T("setup.status.preparing_uninstall");
         BytesText.Text = string.Empty;
         DetailText.Foreground = MutedBrush;
-        DetailText.Text = "正在检查安装目录…";
+        DetailText.Text = Loc.T("setup.checking_dir");
         ToolTip.SetTip(DetailText, null);
         _cts = new CancellationTokenSource();
         ApplyBusyUi();
@@ -555,7 +720,7 @@ public partial class MainWindow : Window
             _target = 1;
             ProgressLine.StepIndex = 3;
             ProgressLine.State = AuroraState.Success;
-            StageText.Text = "全部完成";
+            StageText.Text = Loc.T("setup.done.all");
             DetailText.Text = string.Empty;
             BytesText.Text = string.Empty;
             for (int i = 0; i < 30 && _displayed < 0.999; i++)
@@ -571,38 +736,38 @@ public partial class MainWindow : Window
             ResetProgress();
             _phase = Phase.Ready;
             ApplyReadyUi();
-            StageText.Text = "准备卸载";
+            StageText.Text = Loc.T("setup.status.preparing_uninstall");
             DetailText.Foreground = MutedBrush;
             if (!SafeFileExists(Path.Combine(_uninstallDir, "LookView.exe")))
             {
                 _pendingCleanupDir = _uninstallDir;
                 PrimaryButton.IsEnabled = false;
-                DestHint.Text = "部分程序文件已移除；关闭窗口后将清理剩余安装目录。";
-                DetailText.Text = "已取消卸载（部分文件已移除）。";
+                DestHint.Text = Loc.T("setup.hint.partial_cleanup");
+                DetailText.Text = Loc.T("setup.cancel.uninstall_partial");
             }
             else
             {
-                DetailText.Text = "已取消卸载。";
+                DetailText.Text = Loc.T("setup.cancel.uninstall");
             }
         }
         catch (Exception ex)
         {
             _phase = Phase.Error;
             ProgressLine.State = AuroraState.Error;
-            StageText.Text = "卸载未完成";
+            StageText.Text = Loc.T("setup.fail.uninstall");
             DetailText.Foreground = ErrorBrush;
             DetailText.Text = ex.Message;
             ToolTip.SetTip(DetailText, ex.Message);
             if (!SafeFileExists(Path.Combine(_uninstallDir, "LookView.exe")))
             {
                 _pendingCleanupDir = _uninstallDir;
-                DestHint.Text = "程序文件已大部分移除，关闭窗口后将清理剩余安装目录。";
+                DestHint.Text = Loc.T("setup.hint.uninstall_partial_cleanup");
             }
             else
             {
-                DestHint.Text = "部分项目未能移除，请先关闭 LookView 后重试。";
+                DestHint.Text = Loc.T("setup.hint.uninstall_fail_retry");
             }
-            ApplyErrorUi("重试卸载");
+            ApplyErrorUi(Loc.T("setup.btn.retry_uninstall"));
         }
         finally
         {
@@ -617,7 +782,7 @@ public partial class MainWindow : Window
     private void ApplyReadyUi()
     {
         PrimaryButton.IsVisible = true;
-        SecondaryButton.Content = "取消";
+        SecondaryButton.Content = Loc.T("common.cancel");
         SecondaryButton.IsEnabled = true;
         ChangeDirButton.IsEnabled = !_uninstallMode;
         DesktopShortcutBox.IsEnabled = true;
@@ -631,12 +796,12 @@ public partial class MainWindow : Window
         ToolTip.SetTip(DetailText, null);
         if (_uninstallMode)
         {
-            PrimaryButton.Content = "卸载 LookView";
+            PrimaryButton.Content = Loc.T("setup.btn.uninstall");
             PrimaryButton.IsEnabled = SafeFileExists(Path.Combine(_uninstallDir, "LookView.exe"));
         }
         else
         {
-            PrimaryButton.Content = "立即安装";
+            PrimaryButton.Content = Loc.T("setup.btn.install");
             PrimaryButton.IsEnabled = true;
         }
     }
@@ -645,8 +810,8 @@ public partial class MainWindow : Window
     {
         PrimaryButton.IsVisible = true;
         PrimaryButton.IsEnabled = false;
-        PrimaryButton.Content = _uninstallMode ? "正在卸载…" : "正在安装…";
-        SecondaryButton.Content = "取消";
+        PrimaryButton.Content = _uninstallMode ? Loc.T("setup.btn.uninstalling") : Loc.T("setup.btn.installing");
+        SecondaryButton.Content = Loc.T("common.cancel");
         SecondaryButton.IsEnabled = true;
         ChangeDirButton.IsEnabled = false;
         DesktopShortcutBox.IsEnabled = false;
@@ -663,7 +828,7 @@ public partial class MainWindow : Window
         PrimaryButton.IsVisible = true;
         PrimaryButton.IsEnabled = true;
         PrimaryButton.Content = primaryText;
-        SecondaryButton.Content = "关闭";
+        SecondaryButton.Content = Loc.T("common.close");
         SecondaryButton.IsEnabled = true;
         ChangeDirButton.IsEnabled = !_uninstallMode && _phase == Phase.Error;
         DesktopShortcutBox.IsEnabled = true;
@@ -678,20 +843,20 @@ public partial class MainWindow : Window
 
     private void ApplyDoneUi()
     {
-        HeadlineText.Text = "安装完成";
+        HeadlineText.Text = Loc.T("setup.done.install.headline");
         SubText.Text = _associateImages
-            ? "LookView 已安装，图片图标已生效。Windows 不允许程序直接修改默认应用，请在已打开的「默认应用」页面点选图片类型（如 .jpg），选择 LookView 并设为默认。"
-            : "LookView 已安装到你的电脑。双击任意图片或 CAD 图纸即可开始使用。";
-        DestHint.Text = $"已安装 v{InstallerEngine.AppVersion} · 可在 Windows「设置 → 应用」中随时卸载";
+            ? Loc.T("setup.done.install.sub_assoc")
+            : Loc.T("setup.done.install.sub_normal");
+        DestHint.Text = Loc.F("setup.done.install.hint", InstallerEngine.AppVersion);
         ChangeDirButton.IsEnabled = false;
         OptionsPanel.IsVisible = false;
         OpenDefaultAppsButton.IsVisible = _associateImages;
         OpenFolderButton.IsVisible = true;
         FootNote.IsVisible = false;
-        SecondaryButton.Content = "完成";
+        SecondaryButton.Content = Loc.T("common.done");
         SecondaryButton.IsEnabled = true;
         PrimaryButton.IsVisible = true;
-        PrimaryButton.Content = "启动 LookView";
+        PrimaryButton.Content = Loc.T("setup.btn.launch");
         PrimaryButton.IsEnabled = true;
         DetailText.Foreground = MutedBrush;
         DetailText.Text = string.Empty;
@@ -700,15 +865,15 @@ public partial class MainWindow : Window
 
     private void ApplyUninstallDoneUi(bool removedUserData)
     {
-        HeadlineText.Text = "卸载完成";
-        SubText.Text = "LookView 已从这台电脑移除。关闭此窗口后将自动清理安装目录。";
-        DestHint.Text = removedUserData ? "已一并删除设置、缓存与日志" : "设置、缓存与日志已保留";
+        HeadlineText.Text = Loc.T("setup.done.uninstall.headline");
+        SubText.Text = Loc.T("setup.done.uninstall.sub");
+        DestHint.Text = removedUserData ? Loc.T("setup.done.uninstall.removed") : Loc.T("setup.done.uninstall.kept");
         ChangeDirButton.IsEnabled = false;
         OptionsPanel.IsVisible = false;
         OpenDefaultAppsButton.IsVisible = false;
         OpenFolderButton.IsVisible = false;
         FootNote.IsVisible = false;
-        SecondaryButton.Content = "完成";
+        SecondaryButton.Content = Loc.T("common.done");
         SecondaryButton.IsEnabled = true;
         PrimaryButton.IsVisible = false;
         PrimaryButton.IsEnabled = false;

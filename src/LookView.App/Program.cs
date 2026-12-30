@@ -27,6 +27,28 @@ internal static class Program
         Log.Attach(paths);
         Log.Info($"LookView 启动：base={paths.BaseDir} portable={paths.IsPortable} version={AppInfo.Version}");
 
+        // Language: --lang=<code> wins and is persisted; otherwise saved setting; otherwise system locale.
+        try
+        {
+            var store = new SettingsStore(paths);
+            var settings = store.Load();
+            string? langArg = args.FirstOrDefault(a => a.StartsWith("--lang=", StringComparison.OrdinalIgnoreCase))?[7..];
+            if (!string.IsNullOrWhiteSpace(langArg))
+            {
+                settings.Language = Loc.Normalize(langArg);
+                store.Save(settings);
+                Loc.SetLanguage(settings.Language);
+            }
+            else
+            {
+                Loc.SetLanguage(string.IsNullOrWhiteSpace(settings.Language) ? Loc.DetectFromSystem() : settings.Language);
+            }
+        }
+        catch
+        {
+            Loc.SetLanguage(Loc.DetectFromSystem());
+        }
+
         // Last-resort crash guards: log everything instead of dying silently.
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             Log.Error("未处理的异常", e.ExceptionObject as Exception);

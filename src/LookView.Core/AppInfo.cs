@@ -14,22 +14,8 @@ public static class AppInfo
     /// <summary>Full "关于" text shared by the about dialog and the settings About page (single source of truth).</summary>
     public static string BuildAboutText(AppPaths paths)
     {
-        return
-            $"{Name}（中文名：{DisplayName}）是一款完全免费、开源、无广告、无会员、不联网的 Windows 看图软件。\n\n" +
-            "内核只保留最常用的轻量解码（JPEG / PNG / GIF / WebP / BMP / ICO / SVG）；\n" +
-            "专业格式（TIFF / PSD / HEIC / AVIF / JXL / EXR / RAW）与 CAD 图纸（DWG / DXF）\n" +
-            "由可选的离线扩展包提供，不驻留后台、不拖慢启动。\n\n" +
-            "【运行环境】\n" +
-            $"版本      {Version}\n" +
-            $"运行模式  {(paths.IsPortable ? "便携模式（数据在程序目录 Data\\）" : "标准模式（数据在 %LOCALAPPDATA%\\LookView）")}\n" +
-            $"数据目录  {paths.DataDir}\n" +
-            $"扩展目录  {paths.ExtensionsDir}\n" +
-            $"日志文件  {Path.Combine(paths.LogDir, "lookview.log")}\n\n" +
-            "【开源与许可】\n" +
-            "许可证 GNU GPL-3.0\n" +
-            $"项目主页  {ProjectUrl}\n" +
-            $"发布页面  {ReleasesUrl}\n" +
-            $"联系邮箱  {ContactEmail}\n\n" +
-            "快捷键与操作说明请按 F1 查看。";
+        string mode = paths.IsPortable ? Loc.T("settings.portable.on") : Loc.T("settings.portable.off");
+        return Loc.F("about.body", Version, mode, paths.DataDir, paths.ExtensionsDir,
+            Path.Combine(paths.LogDir, "lookview.log"), ContactEmail);
     }
 }
